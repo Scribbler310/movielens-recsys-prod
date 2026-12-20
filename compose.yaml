@@ -1,0 +1,13 @@
+# Phase 0: the Spark service only. MLflow, API, Prometheus and Grafana are added in Phase 5.
+services:
+  spark:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.spark
+    image: recsys-spark:dev
+    volumes:
+      - ./:/work           # code, configs and data/ (Parquet written here is read natively on Windows)
+    environment:
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-10g}
+    mem_limit: 14g
+    working_dir: /work

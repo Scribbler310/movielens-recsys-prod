@@ -1,0 +1,23 @@
+# Spark runtime for the data pipeline (ingest, splits, features, ALS). Linux, CPU, local mode.
+# Base image pinned by digest (python 3.12.16 slim, Debian trixie; checked 2026-12-20).
+FROM python:3.12.16-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+
+# Java runtime for Spark 4.3 (supports Java 17 and 21)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends openjdk-21-jre-headless procps \
+ && rm -rf /var/lib/apt/lists/*
+ENV JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 \
+    PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy UV_NO_CACHE=1
+
+RUN pip install --no-cache-dir uv==0.14.0
+WORKDIR /work
+COPY pyproject.toml uv.lock ./
+# only the spark group: pyspark plus the data libraries, no torch
+RUN uv sync --frozen --only-group spark --no-install-project
+ENV PATH=/opt/venv/bin:$PATH
+
+# non-root user; the repo is bind-mounted at /work at run time
+RUN useradd -u 10001 -m spark
+USER spark
+CMD ["python", "-c", "import pyspark; print(pyspark.__version__)"]

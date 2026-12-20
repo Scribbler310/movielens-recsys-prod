@@ -1,0 +1,26 @@
+# data, artifacts and runs (never committed)
+data/
+mlruns/
+mlartifacts/
+artifacts/
+*.parquet
+*.zip
+*.index
+*.npy
+*.pt
+*.safetensors
+*.gguf
+# environments and caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+spark-warehouse/
+metastore_db/
+derby.log
+# logs, pids, secrets
+*.log
+*.pid
+.env
+*.token

@@ -1,0 +1,85 @@
+[project]
+name = "movielens-recsys-prod"
+version = "0.1.0"
+description = "Production-style movie recommender on MovieLens 25M: time-based splits, two-tower retrieval with corrected logQ, LLM cold-start and reranking audits, MLflow, FastAPI."
+requires-python = ">=3.12,<3.13"
+license = "MIT"
+# Versions checked on PyPI and AMD's wheel index on 2026-12-20. uv.lock pins the full tree.
+dependencies = [
+    # GPU on Windows (AMD ROCm wheel for gfx1201); CPU on Linux (CI and containers)
+    "torch[device-gfx1201]==2.15.0+rocm10.2.0 ; sys_platform == 'win32'",
+    # AMD runtime packages, listed directly because uv only routes direct dependencies to an explicit index
+    "amd-torch-device-gfx1201==2.15.0+rocm10.2.0 ; sys_platform == 'win32'",
+    "amd-torch-device-gfx12-0==2.15.0+rocm10.2.0 ; sys_platform == 'win32'",
+    "rocm==10.2.0 ; sys_platform == 'win32'",
+    "rocm-bootstrap==0.3.0 ; sys_platform == 'win32'",
+    "rocm-sdk-core==10.2.0 ; sys_platform == 'win32'",
+    "rocm-sdk-libraries==10.2.0 ; sys_platform == 'win32'",
+    "rocm-sdk-device-gfx1201==10.2.0 ; sys_platform == 'win32'",
+    "torch==2.15.0+cpu ; sys_platform == 'linux'",
+    "numpy==2.5.5",
+    "pandas==2.3.3",
+    "pyarrow==26.0.1",
+    "scipy==1.18.1",
+    "faiss-cpu==1.16.1",
+    "mlflow==3.18.2",
+    "pydantic==2.14.4",
+    "pyyaml==6.0.5",
+    "fastapi==0.168.3",
+    "uvicorn==0.58.0",
+    "prometheus-client==0.27.0",
+    "httpx==0.29.0",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0", "ruff==0.17.8"]
+# Spark runs only in its container (Linux), never natively on Windows (docs/DECISIONS.md D0.2).
+# The image installs this group alone, so it repeats the data-library pins.
+spark = [
+    "pyspark==4.3.0",
+    "numpy==2.5.5",
+    "pandas==2.3.3",
+    "pyarrow==26.0.1",
+    "pydantic==2.14.4",
+    "pyyaml==6.0.5",
+]
+
+[tool.uv]
+# AMD's index only for torch and its ROCm runtime packages
+index-strategy = "unsafe-best-match"
+# AMD's Windows torch wheel needs no triton, but uv reads metadata from its Linux wheel (only Linux triton builds exist)
+override-dependencies = ["triton ; sys_platform == 'linux'"]
+
+[tool.uv.sources]
+torch = [
+    { index = "amd-rocm", marker = "sys_platform == 'win32'" },
+    { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
+]
+amd-torch-device-gfx1201 = { index = "amd-rocm" }
+amd-torch-device-gfx12-0 = { index = "amd-rocm" }
+rocm = { index = "amd-rocm" }
+rocm-bootstrap = { index = "amd-rocm" }
+rocm-sdk-core = { index = "amd-rocm" }
+rocm-sdk-libraries = { index = "amd-rocm" }
+rocm-sdk-device-gfx1201 = { index = "amd-rocm" }
+
+[[tool.uv.index]]
+name = "amd-rocm"
+url = "https://stable.repo.amd.com/rocm/whl-next/"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
