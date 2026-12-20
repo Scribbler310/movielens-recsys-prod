@@ -100,4 +100,109 @@ docker compose run --rm spark python scripts/spark_smoke.py
 
 - Built: the repo, a pinned and locked environment, GPU PyTorch, and Spark in Docker.
 - Checked: GPU training step, Spark-to-Windows Parquet round trip, and image size.
-- Next: Phase 1 (download MovieLens 25M, ingest to Parquet, time-based splits, leakage tests), after review.
+- Next: Phase 1.
+
+## Phase 1: data pipeline
+
+The full pipeline runs with one command (about 3 minutes on the full data, under 1 minute with `--sample`):
+
+```bash
+bash scripts/run_data_pipeline.sh            # or: --sample
+```
+
+The steps below run the same jobs one at a time. Each Spark job runs in the container: `docker compose run --rm spark python -m <module>`.
+
+### 1.1 Download and verify
+
+```bash
+.venv/Scripts/python scripts/download_data.py
+```
+
+**What and why.** This downloads `ml-25m.zip`, checks it against GroupLens' published MD5, and extracts it to `data/raw/ml-25m/`. Git Bash's curl rejected the server's certificate because Windows lacks its root CA, so the script verifies TLS with Mozilla's CA bundle instead (TROUBLESHOOTING T6). The license forbids redistribution, so none of this is committed (DATA.md).
+
+**Verify.** It prints `md5 6b51fb2759a8657d3bfcbfc42b592ada OK` and the six CSV files with their sizes.
+
+### 1.2 Ingest to Parquet (`src/data/ingest_spark.py`)
+
+```bash
+docker compose run --rm spark python -m src.data.ingest_spark
+```
+
+**What.** It reads each CSV with an explicit schema (no type guessing) and writes Parquet to `data/full/parquet/`:
+- **ratings:** partitioned by year.
+- **movies:** release year parsed from the title, and genres split into a list.
+- **tags:** normalized to lowercase.
+- **links and the genome:** copied as they are.
+
+**Verify.** The printed row counts match the dataset README: 25,000,095 ratings, 1,093,360 tags, 62,423 movies, 15,584,448 genome scores. The run takes about 30 seconds, and the Parquet output is 311 MB for ratings (the CSV is 678 MB).
+
+### 1.3 Choose the time cutoffs, then split (`src/data/splits.py`)
+
+```bash
+docker compose run --rm spark python -m src.data.splits --propose   # prints quantiles, writes nothing
+# set t1 and t2 in configs/data.yaml
+docker compose run --rm spark python -m src.data.splits
+```
+
+**What and why.**
+- **Cutoffs:** the 80% and 90% timestamp quantiles were 2016-06-25 and 2018-01-03, rounded to t1 = 2016-07-01 and t2 = 2018-01-01 (DECISIONS D1.2).
+- **Split:** each rating becomes train, val or test by timestamp alone, so nothing from the future is visible at training time.
+- **Labels:** each row is labeled positive (rating >= 4) and gets a user cohort (warm, light or new) and an item cohort (new, sparse or established). Both cohorts are computed from train only.
+
+**Verify.** It prints train 20,028,309, val 2,460,391, test 2,511,395.
+
+**Key idea: global time split.** A random split would let the model learn from ratings made after the ones it's tested on. Real recommenders only ever see the past, so the evaluation should too.
+
+### 1.4 Features (`src/data/features_spark.py`)
+
+```bash
+docker compose run --rm spark python -m src.data.features_spark --cutoff t1
+docker compose run --rm spark python -m src.data.features_spark --cutoff t2
+```
+
+**What.** For each cutoff, using only rows before it:
+- **Users:** rating count, positives, mean rating, days since last activity, and the last 50 positive movies (newest first).
+- **Items:** every movie in the catalog, including movies never rated yet, with rating count, positives, mean rating, popularity share `pop_q`, first rating time, the 10 most-used tags (tags before the cutoff only), and a `has_genome` flag.
+- **Genome:** written once as a 1,128-number vector per movie.
+
+**Why two cutoffs.** t1 features are for training and tuning against validation. t2 features (train plus validation) are for the final test run (D1.5).
+
+**Verify.** At t1: 138,001 users, 34,691 of 62,423 movies with ratings, 21,056 with tags, 13,816 with genome vectors.
+
+### 1.5 Statistics and split audit (`src/data/stats.py`)
+
+```bash
+docker compose run --rm spark python -m src.data.stats     # writes reports/data_stats.json
+```
+
+**Result** (the full tables are in DATA.md):
+- **Who's in the evaluation windows:** 86% of val positives and 90% of test positives come from new users, people with no train ratings.
+- **Cold items:** 4.2% of val positives and 11.4% of test positives are on new items.
+- **Audit:** 0 duplicate tuples.
+
+The new-user share changes the Phase 2 plan (D1.6).
+
+### 1.6 Leakage tests (`tests/test_no_leakage.py`)
+
+```bash
+docker compose run --rm spark python -m pytest -q -p no:cacheprovider                    # synthetic data
+docker compose run --rm -e RECSYS_REAL=1 spark python -m pytest -q -p no:cacheprovider   # real data
+```
+
+**What.** Eleven tests, each stating the rule it enforces:
+- The split boundaries are strict, and every rating lands in exactly one split.
+- No tag at or after a cutoff reaches the features.
+- User history predates the cutoff.
+- Item aggregates equal a direct recomputation, and `pop_q` sums to 1.
+- New items have no train ratings.
+- Cohorts match the train counts.
+
+**Verify.** 11 passed on both the synthetic and the real data.
+
+**Proof that the tests can fail.** Removing the tag time filter from `features_spark.py` makes both tag tests fail (2 failed, 9 passed). Restoring it makes them pass. A leakage test that can't fail proves nothing.
+
+### 1.7 Phase 1 checkpoint
+
+- **Built:** download with verification, Parquet ingest, time split with cohorts, features at two cutoffs, statistics, and 11 leakage tests. All of it runs on the full data and with `--sample`.
+- **Key numbers:** see DATA.md.
+- **Next (Phase 2):** first, propose the evaluation protocol for new users (D1.6). Then the popularity and ALS baselines, then the two-tower model.

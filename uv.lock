@@ -881,6 +881,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "amd-torch-device-gfx12-0", marker = "sys_platform == 'win32'" },
     { name = "amd-torch-device-gfx1201", marker = "sys_platform == 'win32'" },
+    { name = "certifi" },
     { name = "faiss-cpu" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -913,6 +914,7 @@ spark = [
     { name = "pyarrow" },
     { name = "pydantic" },
     { name = "pyspark" },
+    { name = "pytest" },
     { name = "pyyaml" },
 ]
 
@@ -920,6 +922,7 @@ spark = [
 requires-dist = [
     { name = "amd-torch-device-gfx12-0", marker = "sys_platform == 'win32'", specifier = "==2.15.0+rocm10.2.0", index = "https://stable.repo.amd.com/rocm/whl-next/" },
     { name = "amd-torch-device-gfx1201", marker = "sys_platform == 'win32'", specifier = "==2.15.0+rocm10.2.0", index = "https://stable.repo.amd.com/rocm/whl-next/" },
+    { name = "certifi", specifier = "==2026.11.20" },
     { name = "faiss-cpu", specifier = "==1.16.1" },
     { name = "fastapi", specifier = "==0.168.3" },
     { name = "httpx", specifier = "==0.29.0" },
@@ -952,6 +955,7 @@ spark = [
     { name = "pyarrow", specifier = "==26.0.1" },
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "pyspark", specifier = "==4.3.0" },
+    { name = "pytest", specifier = "==9.2.0" },
     { name = "pyyaml", specifier = "==6.0.5" },
 ]
 

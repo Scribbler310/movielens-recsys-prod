@@ -29,6 +29,7 @@ dependencies = [
     "uvicorn==0.58.0",
     "prometheus-client==0.27.0",
     "httpx==0.29.0",
+    "certifi==2026.11.20",
 ]
 
 [dependency-groups]
@@ -42,6 +43,7 @@ spark = [
     "pyarrow==26.0.1",
     "pydantic==2.14.4",
     "pyyaml==6.0.5",
+    "pytest==9.2.0",
 ]
 
 [tool.uv]
@@ -74,7 +76,7 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.ruff]
-line-length = 110
+line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]

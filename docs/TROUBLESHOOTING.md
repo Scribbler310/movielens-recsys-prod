@@ -25,3 +25,13 @@ Problems hit while building this project, and the fix for each.
 ### T5. PySpark warning: "does not yet fully support pandas >= 3.0.0"
 
 - **Fix:** pin pandas 2.3.3 everywhere (DECISIONS D0.4).
+
+### T6. Download fails: "schannel: SEC_E_UNTRUSTED_ROOT" from files.grouplens.org
+
+- **Cause:** the server's chain is valid (`openssl s_client` reports `Verify return code: 0`) but ends at emSign Root CA - G1. That root is in Mozilla's CA bundle and not in this machine's Windows certificate store, which Git Bash's curl uses.
+- **Fix:** download with Python using `certifi` (Mozilla's bundle) and full verification, then check GroupLens' published MD5 (`scripts/download_data.py`). Certificate checks are never turned off.
+
+### T7. `src/data/` was missing from git
+
+- **Cause:** the `.gitignore` rule `data/` matches a folder named `data` at any depth, including `src/data/`.
+- **Fix:** anchor it to the repo root with `/data/`.

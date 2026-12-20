@@ -1,0 +1,138 @@
+{
+  "t1": "2016-07-01",
+  "t2": "2018-01-01",
+  "positive_threshold": 4.0,
+  "splits": {
+    "test": {
+      "ratings": 2973,
+      "positives": 1099,
+      "users": 115,
+      "items": 200,
+      "first": "2018-01-01",
+      "last": "2019-11-20",
+      "days": 688,
+      "share": 0.3817
+    },
+    "val": {
+      "ratings": 1564,
+      "positives": 621,
+      "users": 101,
+      "items": 200,
+      "first": "2016-07-01",
+      "last": "2017-12-31",
+      "days": 548,
+      "share": 0.2008
+    },
+    "train": {
+      "ratings": 3251,
+      "positives": 1232,
+      "users": 167,
+      "items": 150,
+      "first": "2012-01-06",
+      "last": "2016-06-30",
+      "days": 1637,
+      "share": 0.4174
+    }
+  },
+  "user_cohorts": {
+    "val": {
+      "new": {
+        "users": 60,
+        "items": 199,
+        "positives": 428,
+        "positive_share": 0.6892
+      },
+      "light": {
+        "users": 21,
+        "items": 144,
+        "positives": 100,
+        "positive_share": 0.161
+      },
+      "warm": {
+        "users": 20,
+        "items": 130,
+        "positives": 93,
+        "positive_share": 0.1498
+      }
+    },
+    "test": {
+      "new": {
+        "users": 111,
+        "items": 200,
+        "positives": 1093,
+        "positive_share": 0.9945
+      },
+      "light": {
+        "users": 3,
+        "items": 11,
+        "positives": 5,
+        "positive_share": 0.0045
+      },
+      "warm": {
+        "users": 1,
+        "items": 1,
+        "positives": 1,
+        "positive_share": 0.0009
+      }
+    }
+  },
+  "item_cohorts": {
+    "val": {
+      "sparse": {
+        "users": 92,
+        "items": 53,
+        "positives": 185,
+        "positive_share": 0.2979
+      },
+      "new": {
+        "users": 71,
+        "items": 50,
+        "positives": 120,
+        "positive_share": 0.1932
+      },
+      "established": {
+        "users": 100,
+        "items": 97,
+        "positives": 316,
+        "positive_share": 0.5089
+      }
+    },
+    "test": {
+      "sparse": {
+        "users": 110,
+        "items": 53,
+        "positives": 302,
+        "positive_share": 0.2748
+      },
+      "new": {
+        "users": 111,
+        "items": 50,
+        "positives": 271,
+        "positive_share": 0.2466
+      },
+      "established": {
+        "users": 112,
+        "items": 97,
+        "positives": 526,
+        "positive_share": 0.4786
+      }
+    }
+  },
+  "h1_eligible_new_items": {
+    "val": 5,
+    "test": 30
+  },
+  "genome": {
+    "catalog_items_with_genome": 60,
+    "catalog_items": 200,
+    "positive_share_with_genome": {
+      "val": 0.3478,
+      "test": 0.3048
+    }
+  },
+  "checks": {
+    "rows_total": 7788,
+    "duplicate_user_item_ts": 0,
+    "duplicate_user_item": 0
+  }
+}

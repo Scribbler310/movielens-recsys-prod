@@ -57,3 +57,58 @@ Both ideas are adopted, with hypotheses, tests and decision rules fixed in [PRER
 2. **H2, reranker deference** (Phase 4), with wrong displayed scores as the key condition.
 
 A quick search found related work (memorization of MovieLens by LLMs, position bias in listwise rerankers) but nothing that isolates either question.
+
+## Phase 1: data pipeline
+
+### D1.1 Dataset and license
+
+- **What:** MovieLens 25M from GroupLens, verified against the published MD5 (DATA.md).
+- **License consequence:** the license forbids redistribution, so no rows are committed, including samples. Tests run on `tests/synthetic.py`, which writes the same CSV format and deliberately contains late tags, movies first rated after t1, and users seen only in val or test.
+
+### D1.2 Cutoffs: t1 = 2016-07-01, t2 = 2018-01-01
+
+- **How chosen:** the exact 80% and 90% timestamp quantiles fell at 2016-06-25 and 2018-01-03, and I rounded them to month starts.
+- **Result:** 80.1% / 9.8% / 10.0% of ratings. Validation covers 548 days and test 689 days, ending at the dataset's last day.
+- **Span check:** both spans are sensible. Because the cut is by count, the test window is about 25% longer than validation, which SplitLight warns about. That is acceptable here and recorded.
+
+### D1.3 Positives and cohorts
+
+- **Positives:** rating >= 4.0 (configurable).
+- **User cohorts**, defined from train only:
+  - **warm:** at least 5 train positives
+  - **light:** some train ratings but fewer than 5 positives
+  - **new:** no train ratings
+- The plan named only warm and new. "Light" users (with some train history) are a separate group so that "new" means truly no history. They hold only 0.2 to 0.3% of positives.
+- **Item cohorts:**
+  - **new:** no train ratings
+  - **sparse:** fewer than 20 train ratings
+  - **established:** everything else
+
+### D1.4 Tag genome is a static attribute, with a caveat
+
+- **What it is:** the genome has no timestamps and was generated on 2019-11-21, after both cutoffs. Its relevance scores were computed from tags, ratings and reviews that partly postdate the cutoffs.
+- **How it's used:**
+  - It's stored once (`processed/genome`, 1,128 floats per movie), with a `has_genome` flag on every item for missingness.
+  - The ablation table reports results with and without genome features, as the plan says.
+- **Coverage:** 22% of the catalog, but 97 to 98% of evaluation positives, since the genome covers popular movies.
+
+### D1.5 Features at two cutoffs
+
+- **t1 features** (train window) are used for training and tuning against validation.
+- **t2 features** (train plus validation) are used for the final test run.
+- This is the standard refit-before-test protocol. Each table is built only from rows before its cutoff, including tags (`top_tags_max_ts < cutoff` is tested).
+- `pop_q` is each item's share of positives in the window: the sampling probability the logQ correction needs.
+
+### D1.6 Finding for Phase 2: evaluation is dominated by new users
+
+- **The numbers:** 86% of val positives and 90% of test positives come from users with no train ratings. Under a global time split, most MovieLens users are active for a short period, so they never appear in train.
+- **Consequences:**
+  - ALS can score only the warm cohort, which holds 10 to 13% of positives.
+  - The history-based user tower (no user-ID embedding) is required, not optional.
+  - The evaluation protocol for new users must be explicit. For each user, use their window positives up to a prediction point as history and predict the rest.
+- The exact protocol is proposed at the start of Phase 2, before any model is trained.
+
+### D1.7 Sample mode
+
+- `--sample` keeps users with `xxhash64(userId) mod 100 < 4`, with all of their ratings and tags, so histories stay intact.
+- It produces about 1.01M ratings with the same cohort proportions. Movies, links and the genome stay whole.
