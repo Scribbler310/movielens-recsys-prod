@@ -201,8 +201,40 @@ docker compose run --rm -e RECSYS_REAL=1 spark python -m pytest -q -p no:cachepr
 
 **Proof that the tests can fail.** Removing the tag time filter from `features_spark.py` makes both tag tests fail (2 failed, 9 passed). Restoring it makes them pass. A leakage test that can't fail proves nothing.
 
-### 1.7 Phase 1 checkpoint
+### 1.7 Phase 1 checkpoint (data)
 
 - **Built:** download with verification, Parquet ingest, time split with cohorts, features at two cutoffs, statistics, and 11 leakage tests. All of it runs on the full data and with `--sample`.
 - **Key numbers:** see DATA.md.
 - **Next (Phase 2):** first, propose the evaluation protocol for new users (D1.6). Then the popularity and ALS baselines, then the two-tower model.
+
+### 1.8 Streaming: Kafka, Spark Structured Streaming, Redis
+
+**What and why.** A recommender for users with no history has to react to what they did seconds ago. This step replays real MovieLens events through Kafka. A Spark streaming job keeps each user's recent positives, plus trending movies, in Redis, an in-memory key-value store that the API will read in Phase 5. Design and measurements: DECISIONS D1.8.
+
+```bash
+docker compose --profile stream up -d kafka redis      # Kafka 4.4 (KRaft) and Redis 8.8, ports on 127.0.0.1
+.venv/Scripts/python -m src.streaming.producer --create-topic
+.venv/Scripts/python -m src.streaming.producer --splits val test --max-rate      # or --speedup 86400, --rate 2000
+docker compose --profile stream run --rm spark python -m src.streaming.online_features --reset --idle-stop 20
+.venv/Scripts/python -m src.streaming.parity --splits val test                   # stream == batch?
+bash scripts/stream_benchmark.sh throughput
+bash scripts/stream_benchmark.sh latency 2000 120
+```
+
+**Verify.**
+- The producer reports `"delivery_errors": 0`.
+- Parity reports `"raw_identical": true`, `"history_mismatches": 0` and `"ok": true`.
+- Spot check: `docker exec movielens-recsys-prod-redis-1 redis-cli zrevrange u:112426:pos 0 4` lists that user's newest positives.
+- The benchmarks write `reports/streaming/*.json`: about 92k events/s throughput, and p50 latency of about 2 s at 2,000 and 10,000 events/s.
+
+**Crash test.** Start the job detached, `docker kill` it partway through, start it again without `--reset`, then run parity. Result: all 4,971,786 events present, 0 duplicates, all 30,915 user histories exact.
+
+**Key ideas.**
+- **Topic, partition, key:** Kafka stores events in a topic split into partitions. Events with the same key go to the same partition and stay in order, so keying by user keeps each user's history ordered.
+- **Micro-batch and trigger:** Spark Structured Streaming processes whatever arrived since the last batch, every 2 seconds here.
+- **Checkpoint:** Spark records which Kafka offsets each batch covered. After a crash it re-runs the unfinished batch.
+- **Idempotent write:** a write that gives the same result if repeated. Re-running a batch therefore can't double-count.
+- **Watermark:** how late an event may arrive (here 2 hours of event time) before its window is closed and its state dropped.
+- **Exactly once, writers and readers:** Spark's file sink records committed files in `_spark_metadata`. Files from a crashed batch stay on disk, but readers must skip them (TROUBLESHOOTING T15).
+
+**Errors hit in this step:** T10 to T20 in TROUBLESHOOTING.md. T16 (an intermittent `StackOverflowError`) is still open, with full diagnostics in place for its next occurrence.

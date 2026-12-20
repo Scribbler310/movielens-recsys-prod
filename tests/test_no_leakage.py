@@ -5,7 +5,8 @@ locally with RECSYS_REAL=1 (docs/GUIDE.md 1.6)."""
 from datetime import UTC, date, datetime
 
 import pytest
-from pyspark.sql import functions as F
+
+F = pytest.importorskip("pyspark.sql.functions")
 
 
 def secs(d: date) -> int:

@@ -17,6 +17,20 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --only-group spark --no-install-project
 ENV PATH=/opt/venv/bin:$PATH
 
+# Kafka source for Structured Streaming: the Spark 4.3.0 connector and the two jars it needs that Spark
+# does not already ship (zstd, lz4, snappy and slf4j are bundled). Checked against Maven SHA-1s (2026-12-20).
+ARG M=https://repo1.maven.org/maven2
+RUN set -eux; J=/opt/venv/lib/python3.12/site-packages/pyspark/jars; cd /tmp; \
+    for a in \
+      "org/apache/spark/spark-sql-kafka-0-10_2.13/4.3.0/spark-sql-kafka-0-10_2.13-4.3.0.jar 57f9daba449aeb758bf687ca5d2ed795664750a7" \
+      "org/apache/spark/spark-token-provider-kafka-0-10_2.13/4.3.0/spark-token-provider-kafka-0-10_2.13-4.3.0.jar f67b5f7e5ef5e9c3dae46533aacf622484e58eb9" \
+      "org/apache/kafka/kafka-clients/3.9.2/kafka-clients-3.9.2.jar a06edbaa01458ed2e8cf1be69a18c2f231fda6e0" \
+      "org/apache/commons/commons-pool2/2.13.1/commons-pool2-2.13.1.jar cf7e8c0242d4c483c42c083b8188ab360ab60f9a"; do \
+      set -- $a; f=$(basename "$1"); \
+      python -c "import urllib.request,sys; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])" "$M/$1" "$f"; \
+      echo "$2  $f" | sha1sum -c -; mv "$f" "$J/"; \
+    done
+
 # non-root user; the repo is bind-mounted at /work at run time
 RUN useradd -u 10001 -m spark
 USER spark

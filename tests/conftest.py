@@ -8,11 +8,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-pyspark = pytest.importorskip("pyspark")
-
 
 @pytest.fixture(scope="session")
 def pipeline(tmp_path_factory):
+    pytest.importorskip("pyspark")
     from src.config import load_data_cfg
 
     if os.environ.get("RECSYS_REAL") == "1":
@@ -37,6 +36,7 @@ def pipeline(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def spark():
+    pytest.importorskip("pyspark")
     from src.data.spark import get_spark
 
     return get_spark("tests")

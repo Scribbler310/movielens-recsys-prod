@@ -112,3 +112,34 @@ A quick search found related work (memorization of MovieLens by LLMs, position b
 
 - `--sample` keeps users with `xxhash64(userId) mod 100 < 4`, with all of their ratings and tags, so histories stay intact.
 - It produces about 1.01M ratings with the same cohort proportions. Movies, links and the genome stay whole.
+
+### D1.8 Streaming: replayed MovieLens events through Kafka into online features (user request, 2026-12-20)
+
+- **Source:**
+  - No public stream of movie ratings exists, so the producer (`src/streaming/producer.py`) replays the real validation and test events (4,971,786) in event-time order.
+  - Modes: event-time speed-up (virtual time), a fixed rate, or as fast as possible.
+  - `--synthetic N` generates virtual events (items drawn by train popularity, ratings by the train distribution, fresh user ids) for volume beyond MovieLens. The user said virtual events were acceptable.
+- **Broker:** Apache Kafka 4.4.0 in KRaft mode (one node, no ZooKeeper; image pinned by digest, checked 2026-12-20). Topic `ratings`, 12 partitions, keyed by userId, so each user's events stay in order.
+  - The producer is idempotent, with acks=all and zstd compression.
+  - Kafka is the industry default, which matters for a portfolio. Redpanda would also work.
+- **Processing:** Spark Structured Streaming in the existing Spark image. It adds the Spark 4.3.0 Kafka connector and kafka-clients 3.9.2, each jar checked against Maven's SHA-1. It runs three queries on one source:
+  - **raw:** Parquet sink.
+  - **history:** each user's newest 50 positives, in Redis.
+  - **trending:** positives per movie in 24 h windows that slide every 6 h, with a 2 h watermark and a RocksDB state store.
+- **Online store:** Redis 8.8.6.
+  - Writes are idempotent (fixed-score ZADD, overwrite of full window counts, a max script for last-seen time). Spark checkpoints track Kafka offsets. So a crash and restart produce the same Redis state.
+  - The crash test proves this: 0 mismatches against batch features for all 30,915 users.
+- **Why it matters for this project:** 86 to 90% of evaluated users have no training history (D1.6). In production their recommendations would depend on activity seen seconds ago. The Redis history is what the Phase 5 API will feed to the history-based user tower.
+- **Consistency:** `src/streaming/parity.py` checks the stream against the batch pipeline. It compares the committed raw events and every user's Redis history.
+- **Measured** (24-core CPU, local mode, all three queries; `reports/streaming/`):
+
+  | Test | Result |
+  |---|---|
+  | Producer, max rate | 418k to 438k events/s, 0 delivery errors |
+  | Job throughput, real backlog | 92,498 events/s (4.97M events in 53.8 s) |
+  | Job throughput, synthetic | 94,178 events/s (5M events in 53.1 s) |
+  | Produce-to-Redis latency at 2,000 events/s | p50 2.15 s, p95 3.42 s |
+  | Produce-to-Redis latency at 10,000 events/s | p50 1.89 s, p95 3.11 s |
+
+  The latency includes the 2-second trigger interval (an event waits about 1 s on average for its batch to start). A shorter trigger or Spark's real-time mode would cut it, at some throughput cost.
+- **Not adopted:** Flink. It's a second engine to learn and run, while Spark Structured Streaming covers these needs with the same code style as the batch jobs.

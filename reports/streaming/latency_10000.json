@@ -1,0 +1,10 @@
+{
+  "name": "latency_10000",
+  "batches": 59,
+  "events": 1163640,
+  "wall_seconds": 117.7,
+  "events_per_second": 9884,
+  "latency_p50_s": 1.89,
+  "latency_p95_s": 3.11,
+  "latency_max_s": 3.79
+}

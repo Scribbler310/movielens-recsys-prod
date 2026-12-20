@@ -1,0 +1,10 @@
+{
+  "name": "synthetic_5m",
+  "batches": 26,
+  "events": 5000000,
+  "wall_seconds": 53.1,
+  "events_per_second": 94178,
+  "latency_p50_s": 54.9,
+  "latency_p95_s": 71.8,
+  "latency_max_s": 73.84
+}

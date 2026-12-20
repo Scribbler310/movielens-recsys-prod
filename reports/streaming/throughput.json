@@ -1,0 +1,10 @@
+{
+  "name": "throughput",
+  "batches": 25,
+  "events": 4971786,
+  "wall_seconds": 53.8,
+  "events_per_second": 92498,
+  "latency_p50_s": 61.59,
+  "latency_p95_s": 78.14,
+  "latency_max_s": 81.73
+}
