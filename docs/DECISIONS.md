@@ -49,9 +49,11 @@ The brief's arXiv citations were checked against the arXiv API on 2026-12-20, an
 - **Not adopted:** Semantic IDs, HSTU Triton kernels, TorchRec and RL post-training. They are CUDA-bound or outside the time budget.
 - **Kept from the plan instead of the brief:** llama.cpp uses the serving project's ROCm build (b13468), which is already measured on this card, instead of switching to Vulkan.
 
-### D0.7 Proposed research additions (waiting for the user's decision)
+### D0.7 Research additions adopted (user decision, 2026-12-20)
 
-1. **LLM hindsight leakage in cold-start.** The LLM was trained years after MovieLens ends (2019), so embedding a "new" movie's title may encode how the film was later received. Test: title vs. title-masked embeddings, plus a recognized vs. unrecognized split.
-2. **Reranker deference.** Four conditions: shuffled, retriever order, true scores shown, and deliberately wrong scores shown. A quality drop under wrong scores separates copying from judgment.
+Both ideas are adopted, with hypotheses, tests and decision rules fixed in [PREREGISTRATION.md](PREREGISTRATION.md) before any data was examined:
 
-A quick search found related work but nothing that isolates either question. Neither is adopted until the user decides.
+1. **H1, LLM hindsight leakage in cold-start** (Phase 3).
+2. **H2, reranker deference** (Phase 4), with wrong displayed scores as the key condition.
+
+A quick search found related work (memorization of MovieLens by LLMs, position bias in listwise rerankers) but nothing that isolates either question.
