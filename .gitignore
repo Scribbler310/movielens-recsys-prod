@@ -1,5 +1,5 @@
 # data, artifacts and runs (never committed)
-data/
+/data/
 mlruns/
 mlartifacts/
 artifacts/
