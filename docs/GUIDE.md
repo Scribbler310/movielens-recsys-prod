@@ -405,3 +405,67 @@ bash scripts/phase3_test_eval.sh
 ```
 
 **Errors hit in Phase 3:** T30 to T33 in TROUBLESHOOTING.md.
+
+## Phase 4: LLM reranker, position-bias audit and the H2 deference test
+
+Everything here runs on validation users. Why each choice was made, and all results: DECISIONS D4.1 to D4.7.
+
+### 4.0 Start llama-server on the GPU (`scripts/llm_server.sh`, `configs/llm.yaml`)
+
+```bash
+bash scripts/llm_server.sh start qwen3_4b     # or qwen35_9b; port 8091
+bash scripts/llm_server.sh stop
+```
+
+- The script puts the project's ROCm 10.2 DLLs on PATH (the vendored ROCm build lacks hipBLAS and rocBLAS, T34), refuses to start unless `--list-devices` shows `ROCm0`, and logs to `data/llm_server.log`.
+- **Check it yourself:** `curl http://127.0.0.1:8091/health` returns ok, and Task Manager shows about 6.6 GB of dedicated GPU memory in use for the 4B model. A request should take about 7 s, not 46 s.
+- Models are configured in `configs/llm.yaml`. The 4B GGUF is read from the serving project and the 9B from Ollama's blob store, both read-only.
+
+### 4.1 The reranker on 500 users (`src/rerank/reranker.py`)
+
+```bash
+.venv/Scripts/python -m src.rerank.reranker --split val --users 500 --model qwen3_4b
+```
+
+- Builds and caches the top-20 candidates, sends one JSON-schema-constrained prompt per user (4 at a time), and caches every answer in `data/full/llm/rerank_cache_<model>.parquet`, so a re-run costs nothing.
+- **Output:** `reports/phase4/val/reranker_qwen3_4b.json` with NDCG@10 and Recall@10 for the retriever and the reranker under both validation rules, CIs and latency.
+- **Check it yourself:** `strict.fallback_rate` is 0.23 and `repaired.fallback_rate` 0.002; both NDCG CIs contain 0.
+
+### 4.2 Position-bias audit (`src/rerank/reranker_bias.py`)
+
+```bash
+.venv/Scripts/python -m src.rerank.reranker_bias --split val --model qwen3_4b
+```
+
+- 50 users x 3 seeded shuffles. Writes `reports/phase4/reranker_audit_qwen3_4b.json`, `reports/reranker_audit.md` and `reports/figures/reranker_audit.png`.
+- **Check it yourself:** open the chart; the left panel's line should rise towards position 20, and the right panel's median tau should be about 0.20. The `unrepaired_only` block repeats the position numbers without tail-repaired outputs (T37).
+
+### 4.3 H2 deference test (`src/rerank/h2_deference.py`)
+
+```bash
+.venv/Scripts/python -m src.rerank.h2_deference --model qwen3_4b      # server running qwen3_4b
+.venv/Scripts/python -m src.rerank.h2_deference --model qwen35_9b     # server running qwen35_9b
+.venv/Scripts/python -m src.rerank.h2_deference --compare             # no server needed
+```
+
+- 300 users x 4 conditions per model (1,200 prompts; on the RX 9070 XT this took about 47 min for the 4B and 55 min for the 9B). Writes `reports/phase4/val/h2_<model>.json`, per-query rows in `data/results/val/h2_<model>.parquet`, and `reports/phase4/val/h2_compare.json`.
+- **Check it yourself:** in each `h2_*.json`, every `fallback_rate` is under 0.10, `deference_supported` is true, and `tests.C4_vs_C1_ndcg10.p_holm` is below 0.05. In `h2_compare.json`, `prediction_9b_defers_less` is false.
+- `scripts/phase4_run.sh` runs 4.2, 4.3 (both models, switching servers) and the H1a GPU re-run in one go, logging each step to `data/logs_p4_<name>.txt`.
+
+### 4.4 H1a robustness re-run on the GPU
+
+```bash
+.venv/Scripts/python -m src.llm.h1_leakage --split val --tag _gpu
+```
+
+- Separate cache and report (`reports/phase3/val/h1a_gpu.json`). Compare it with `h1a.json`: the named-minus-masked difference should be about +0.34 in both (D4.2, T36).
+
+### 4.5 Tests
+
+```bash
+.venv/Scripts/python -m pytest tests/test_reranker_parse.py tests/test_h2.py -q
+```
+
+- Parsing under both rules (rank sorting, fallbacks, tail repair, rank repair), NDCG by hand, the H2 score formula, the four conditions and the Holm correction.
+
+**Errors hit in Phase 4:** T34 to T37 in TROUBLESHOOTING.md.

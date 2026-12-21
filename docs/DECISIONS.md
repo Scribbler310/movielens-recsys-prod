@@ -399,3 +399,80 @@ H1a and H1b follow docs/PREREGISTRATION.md exactly, on the validation split (new
 2. **What finds new movies people watch is time-local popularity**, known at τ and maintained by the streaming job: about 0.07 to 0.10 new-item Recall@10 for −4% overall. LLM content doesn't even help re-order trending candidates.
 3. **The LLM's memory of reception leaks into cold-start retrieval (H1, D3.8).** Using titles doubles the content tower's new-movie recall, all of it on movies the LLM rates as famous. A cold-start evaluation that embeds titles with a post-2019 LLM overstates real cold-start ability.
 4. **The content tower is a strong retriever for warm movies** (0.172 against the ID model's 0.174 on test) with no item-ID table, which matters for serving: every movie with text gets a vector. It just doesn't solve cold start here.
+
+## Phase 4: LLM reranker, position-bias audit and the H2 deference test
+
+Everything in this phase ran on validation users only. Models: Qwen3-4B-Instruct-2507 Q8_0 and Qwen3.5-9B Q4_K_M, both served by the vendored llama-server on the GPU (ROCm), temperature 0, seed 0, thinking off.
+
+### D4.1 Reranker design
+
+- **Candidates:** the top 20 from the Phase 2 warm model (`tt_genome_s0`) after masking seen items, cached per split (`candidates20.parquet`). The D3.4 rule chose no cold merge, so the warm list is the merged list.
+- **Prompt:** the user's 5 most recent positives, then the 20 candidates as "[movieId] Title (Year), genres". It asks for a JSON array of all 20 with `movie_id`, `rank` and a reason of at most 8 words.
+- **Output constraint:** llama-server `json_schema` response format, with `movie_id` restricted to the 20 candidate IDs and exactly 20 items.
+- **Validation:** the plan's strict rule, plus the Amendment 3 tail repair (T35). Both are reported.
+- **Why listwise with a schema:** one call per user keeps latency predictable, and the schema removes parse failures. It can't remove duplicates (T35).
+
+### D4.2 Two runs repeated because of the CPU fallback (T34)
+
+- llama-server had silently run on the CPU (T34) during the first H1a run. Fixing it took the reranker from 46 s to 6.8 s per request.
+- **H1a re-run on the GPU** (`--tag _gpu`, separate cache and report):
+
+| H1a, validation | CPU run | GPU run |
+|---|---|---|
+| New movies: Spearman with title / masked | 0.446 / 0.107 | 0.447 / 0.105 |
+| Difference, named minus masked | +0.340 | +0.343 |
+| Sparse movies: difference | +0.100 | +0.092 |
+
+- 95.5% of the 2,926 individual scores are identical between the runs. The rest differ by floating-point rounding between backends (T36). H1a's conclusion is unchanged, and the committed numbers stay the CPU run's.
+
+### D4.3 Does the reranker improve ranking? (plan evaluation, 500 validation users)
+
+| 500 users, NDCG@10 | Retriever | Reranker | Difference (95% CI) |
+|---|---|---|---|
+| Strict rule (23% fall back to retriever order) | 0.1930 | 0.1906 | −0.0024 [−0.0118, 0.0072] |
+| Tail-repaired rule (0.2% fall back) | 0.1930 | 0.1890 | −0.0039 [−0.0145, 0.0070] |
+
+- Recall@10 moves from 0.183 to 0.176 (strict) or 0.175 (repaired); both CIs contain 0.
+- Latency with 4 concurrent requests: p50 8.9 s, p95 9.7 s per user.
+- **Decision:** the zero-shot reranker adds about 9 s per request and no measurable quality. Phase 5 keeps it behind a `use_reranker` flag, off by default, with a timeout that falls back to retriever order.
+
+### D4.4 Position-bias audit (`reports/reranker_audit.md`)
+
+50 fixed validation users, each candidate list shuffled with 3 seeds (150 outputs, 0 fallbacks, 37 tail-repaired).
+
+- **The order shown changes the ranking a lot.** Agreement between two shuffles of the same list: Kendall tau mean 0.21, median 0.20 (1 would mean order doesn't matter).
+- **Primacy:** the first candidate shown is ranked first 18.7% of the time against 5% by chance (binomial p = 1.7e-9).
+- **Late positions sink:** mean output rank rises from about 8 to 9 for positions 3 to 8 to 14.2 for position 20.
+- **Robustness:** the tail repair appends missing items in displayed order, which on its own would push late positions down. On the 113 unrepaired outputs the effect is the same: position 1 first in 18.6% (p = 1.9e-7), Spearman 0.79 between input position and mean output rank.
+- NDCG@10 varies by about 0.046 (SD) across shuffles of the same user, as large as the effects D4.3 tried to detect.
+
+### D4.5 H2 results (PREREGISTRATION H2, Amendments 2 and 3)
+
+300 validation users with at least one held-out positive in their top 20. Fallbacks were at most 0.33% in every condition, so all conditions were tested.
+
+| Holm-adjusted p, Wilcoxon signed-rank | Qwen3-4B | Qwen3.5-9B |
+|---|---|---|
+| C2 vs C1, NDCG@10 (retriever order shown) | +0.010, p = 0.064 | +0.013, p = 0.099 |
+| C3 vs C1, NDCG@10 (true scores shown) | +0.014, p = 0.064 | +0.006, p = 0.20 |
+| C4 vs C1, NDCG@10 (wrong scores shown) | **−0.019, p = 0.028** | **−0.027, p = 0.0002** |
+| C4 tau with the shown scores > 0 (median) | **0.33, p < 1e-47** | **0.44, p < 1e-47** |
+| C2 vs C1, tau with retriever order (own p, Holm over 5) | +0.18, p < 1e-34 | +0.12, p < 1e-22 |
+
+Mean NDCG@10 per condition, C1 / C2 / C3 / C4: 4B 0.233 / 0.243 / 0.247 / 0.214; 9B 0.249 / 0.262 / 0.256 / 0.222.
+
+- **Deference is supported for both models.** Shown wrong scores, each model orders its list to follow them (tau 0.33 and 0.44) and loses NDCG compared with no scores at all.
+- **True scores don't help significantly**, and neither does seeing the retriever's order, although both models drift toward that order (tau_ret +0.18 and +0.12).
+- So the models follow displayed numbers and displayed order without judging them: they gain little when the numbers are right and lose when they're wrong.
+
+### D4.6 The directional prediction failed: the 9B defers more
+
+- Prediction (from the moderation project): the 9B's C4 tau_shown is lower than the 4B's.
+- Result: median tau_shown 0.44 (9B) vs 0.33 (4B), difference +0.12, paired bootstrap 95% CI [0.07, 0.15]. The 9B follows wrong scores **more**, and its NDCG loss in C4 is larger.
+- This is reported descriptively, as preregistered (not part of the Holm family).
+- **Possible reasons (not tested):** in the moderation project the score came from a tool the agent could weigh against the post it was reading. Here the score sits next to each movie in the prompt and the task, ranking 20 items for a stranger, gives the model little evidence of its own. A model that follows instructions more closely may treat a displayed score as part of the instructions. The two settings differ in task, prompt and model quantization, so "bigger models defer less" doesn't carry over from one to the other.
+
+### D4.7 What Phase 4 means for the system
+
+1. The zero-shot LLM reranker doesn't improve this retriever, is strongly position-biased, and follows any scores it is shown. It stays optional and off by default (D4.3).
+2. If a reranker is used, don't show it retriever scores: they can only make it worse when the retriever is wrong, and they didn't measurably help when it was right.
+3. Any LLM reranker evaluation should shuffle candidates and report variance across shuffles; a single ordering can move NDCG@10 by about 0.05 per user (D4.4).

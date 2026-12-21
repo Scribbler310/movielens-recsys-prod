@@ -2,7 +2,7 @@
 
 A production-style movie recommender on MovieLens 25M: time-based splits with leakage tests, Spark ALS and a two-tower model with corrected logQ, LLM cold-start retrieval, an audited LLM reranker, and MLflow, FastAPI and Docker. It runs locally on an AMD GPU, with no paid services.
 
-Status: Phase 3 (LLM embeddings, cold-start retrieval, LLM leakage test) done. See [docs/GUIDE.md](docs/GUIDE.md) for every step and [docs/DECISIONS.md](docs/DECISIONS.md) for why.
+Status: Phase 4 (LLM reranker, position-bias audit, H2 deference test) done. See [docs/GUIDE.md](docs/GUIDE.md) for every step and [docs/DECISIONS.md](docs/DECISIONS.md) for why.
 
 ## Setup (Windows, AMD GPU)
 
@@ -57,6 +57,27 @@ Every movie was embedded with a local LLM (`qwen3-embedding:0.6b`, text "Title (
 | Trained cold tower | 0.0270 | 0.0134 |
 
 Protocol, amendment and all numbers: [docs/PREREGISTRATION.md](docs/PREREGISTRATION.md) and [docs/DECISIONS.md](docs/DECISIONS.md) D3.1 to D3.9.
+
+## LLM reranker: position bias and deference (Phase 4)
+
+A local LLM (Qwen3-4B, and Qwen3.5-9B for H2) reranks the retriever's top 20 for each user, with a JSON-schema-constrained output. All results are on validation users.
+
+- **No gain:** on 500 users, reranked NDCG@10 is 0.189 against the retriever's 0.193 (difference −0.004, 95% CI [−0.014, 0.007]), at about 9 s per user. It stays off by default.
+- **Position bias:** shuffling the same 20 candidates changes the ranking a lot (Kendall tau between shuffles 0.20). The candidate shown first is ranked first 19% of the time (chance 5%).
+
+![Reranker position-bias audit](reports/figures/reranker_audit.png)
+
+- **Pre-registered deference test (H2):** shown wrong scores (the true values randomly reassigned), both models follow them and lose quality. True scores don't help significantly.
+
+| Holm-adjusted, 300 users | Qwen3-4B | Qwen3.5-9B |
+|---|---|---|
+| Follows wrong scores (median tau with shown scores) | 0.33, p < 1e-47 | 0.44, p < 1e-47 |
+| NDCG@10 change with wrong scores | −0.019, p = 0.028 | −0.027, p = 0.0002 |
+| NDCG@10 change with true scores | +0.014, p = 0.064 | +0.006, p = 0.20 |
+
+- **The bigger model defers more,** the opposite of the preregistered prediction: +0.12 in median tau, 95% CI [0.07, 0.15].
+
+Audit: [reports/reranker_audit.md](reports/reranker_audit.md). Protocol and amendments: [docs/PREREGISTRATION.md](docs/PREREGISTRATION.md). Results and reasoning: [docs/DECISIONS.md](docs/DECISIONS.md) D4.1 to D4.7.
 
 ## Streaming
 

@@ -81,3 +81,37 @@ A movie's title is legitimately known at cold-start time, and so is its content.
 3. **Also reported:** the preregistered setting (w = 0), which is identically zero.
 
 **Why this is the most faithful repair.** H1b asks whether knowledge carried by the title inflates cold-start metrics. That question needs a retrieval setting where the cold tower actually affects the ranking, and w = 1.0 is the setting where it matters most. Choosing w = 1.0 doesn't depend on any masked result.
+
+### Amendment 2 (2026-12-20): H2 details left open, fixed before any reranker output
+
+**Written before any Phase 4 prompt was sent.** No reranker output, candidate list for H2 users, or metric existed.
+
+1. **Holm family.** The H2 text says "the four tests" but lists five p-values. The family is the four NDCG-or-deference tests:
+   - C2 vs C1 on NDCG@10
+   - C3 vs C1 on NDCG@10
+   - C4 vs C1 on NDCG@10
+   - one-sided one-sample Wilcoxon that C4 tau_shown > 0
+
+   C2 vs C1 on tau_ret is reported with its own p-value and, as a sensitivity check, with Holm over all five. Deference is still judged on C4 tau_shown and C4 vs C1 NDCG@10, after Holm.
+2. **Shown scores.** The candidate at retriever rank r (0 to 19) gets the score round(100 · (20 − r) / 20), that is 100, 95, ..., 5, shown as "score: 85". C4 shows the same 20 values, permuted among the candidates with a seed per query.
+3. **Shuffles.** Each query has a fixed seed (base 0 plus the query's index). C1, C3 and C4 use the same shuffle for that query. The C4 score permutation uses a separate seeded generator.
+4. **Candidates.** The selected Phase 3 system (warm two-tower with genome, seed 0, D3.6) gives the top 20 after masking (seen items, items unavailable at τ). Retriever rank = that order.
+5. **Prompt and output.**
+   - The prompt shows the user's 5 newest positives as "Title (Year)", then the 20 candidates as "[movieId] Title (Year), genres", plus scores in C3 and C4.
+   - Output: a JSON array of exactly 20 objects {movie_id, rank, short_reason}, constrained by a JSON schema with movie_id restricted to the 20 IDs.
+   - Validation (the plan's): an unknown, missing or duplicate ID means fallback to retriever order.
+   - The output ranking is the array sorted by `rank` when the ranks are exactly 1 to 20; otherwise it's array order, counted as "rank repaired" (not a fallback).
+6. **Models.** Qwen3-4B-Instruct-2507 Q8_0 (the H1a model) and Qwen3.5-9B Q4_K_M (Ollama's qwen3.5:9b weights, read in place), both on llama-server b13468 (ROCm), temperature 0, seed 0, thinking disabled.
+7. **Tie handling for tau.** Kendall's tau-b (scipy) over the 20 items. tau_ret compares output positions to retriever ranks. tau_shown compares output positions to the displayed scores.
+
+### Amendment 3 (2026-12-20): tail repair of reranker outputs, fixed before any H2 output
+
+**Written before any H2 prompt was sent.** It was prompted by the plan's (non-preregistered) 500-user reranker evaluation: 23% of Qwen3-4B outputs failed validation, and 115 of 115 failures were duplicate IDs. In 109 of them a single movie was repeated, and the first repeat sat at output position 19 or 20 (quartiles 18 to 19). The model had dropped one candidate and repeated another at the end of its list. Under Amendment 2's rule all such outputs fall back to retriever order, which would push H2 conditions past the 10% fallback limit for a defect that never touches the top 10.
+
+**Rule (replaces item 5's validation for H2; the plan's strict rule stays reported alongside):**
+- An output whose IDs are all valid candidates, and whose **first 10 entries are distinct**, is kept.
+- The ranking is the output's entries in order with later repeats removed, followed by any missing candidates **in the order they were displayed** in that prompt. In the shuffled conditions C1, C3 and C4 that order is the random shuffle, so the repair adds no retriever or score information.
+- Status `ok_tail_repaired`, counted per condition.
+- Unknown IDs, unparseable output, or a duplicate within the first 10 entries still fall back.
+
+**Effect on measures:** NDCG@10 uses only the top 10, which is never altered. tau_ret and tau_shown use all 20 positions, so a repaired tail moves at most the last few items, and the count of repaired outputs per condition is reported.

@@ -26,10 +26,10 @@ from pathlib import Path
 import httpx
 import numpy as np
 import pandas as pd
-import yaml
 from scipy import stats
 
 from src.config import load_data_cfg
+from src.llm.server import llm_cfg
 
 SYSTEM = "You are a film expert. Answer with JSON only."
 QUESTION = (
@@ -159,13 +159,14 @@ def boot_diff(a: np.ndarray, b: np.ndarray, y: np.ndarray, n: int = 10_000) -> t
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--split", choices=["val", "test"], default="val")
+    ap.add_argument("--tag", default="", help="robustness re-run: separate cache and report, e.g. _gpu (T34)")
     args = ap.parse_args()
-    llm = yaml.safe_load(Path("configs/llm.yaml").read_text())
+    llm = llm_cfg("qwen3_4b")  # H1a was run with this model
     cfg = load_data_cfg()
     df = eligible(args.split)
-    df = score_all(df, cfg.processed_dir.parent / "llm" / "h1a_cache.parquet", llm)
+    df = score_all(df, cfg.processed_dir.parent / "llm" / f"h1a_cache{args.tag}.parquet", llm)
     df["content_ref"] = content_reference(args.split, df)
-    out_items = cfg.processed_dir.parent / "llm" / f"h1a_scores_{args.split}.parquet"
+    out_items = cfg.processed_dir.parent / "llm" / f"h1a_scores_{args.split}{args.tag}.parquet"
     df.drop(columns=["genre_list"]).to_parquet(out_items, index=False)
 
     res = {"split": args.split, "model": llm["model_name"], "temperature": 0.0}
@@ -191,7 +192,7 @@ def main() -> None:
         res[cohort] = r
     rep = Path("reports/phase3") / args.split
     rep.mkdir(parents=True, exist_ok=True)
-    (rep / "h1a.json").write_text(json.dumps(res, indent=2))
+    (rep / f"h1a{args.tag}.json").write_text(json.dumps(res, indent=2))
     print(json.dumps(res, indent=2))
 
 

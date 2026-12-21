@@ -1,0 +1,81 @@
+{
+  "model": "qwen3-4b-instruct-2507-Q8_0",
+  "queries": 50,
+  "shuffles": 3,
+  "outputs": 150,
+  "fallbacks": 0,
+  "status_counts": {
+    "ok": 113,
+    "ok_tail_repaired": 37
+  },
+  "pairwise_kendall_tau": {
+    "mean": 0.20968421052631578,
+    "median": 0.19999999999999998,
+    "pairs": 150
+  },
+  "pairwise_spearman_rho": {
+    "mean": 0.2816541353383459,
+    "median": 0.28721804511278193
+  },
+  "ndcg10_mean_by_shuffle": {
+    "101": 0.16071103164887238,
+    "102": 0.15370568167953685,
+    "103": 0.15698488806558322
+  },
+  "ndcg10_mean": 0.15713386713133082,
+  "ndcg10_within_query_variance_mean": 0.0037460473424883404,
+  "ndcg10_within_query_sd_mean": 0.04628626275734296,
+  "input_position1_ranked_first": 0.18666666666666668,
+  "input_position1_ranked_first_chance": 0.05,
+  "input_position1_ranked_first_binom_p": 1.7336627447838558e-09,
+  "mean_output_rank_by_input_position": [
+    10.59,
+    10.57,
+    7.99,
+    8.84,
+    8.53,
+    9.26,
+    8.98,
+    8.72,
+    10.05,
+    10.34,
+    11.2,
+    10.41,
+    10.73,
+    11.42,
+    11.05,
+    10.91,
+    11.48,
+    12.15,
+    12.59,
+    14.17
+  ],
+  "unrepaired_only": {
+    "outputs": 113,
+    "input_position1_ranked_first": 0.18584070796460178,
+    "input_position1_ranked_first_binom_p": 1.907970261106009e-07,
+    "mean_output_rank_by_input_position": [
+      10.9,
+      10.05,
+      7.91,
+      8.84,
+      8.83,
+      9.52,
+      9.45,
+      8.88,
+      9.81,
+      9.96,
+      10.86,
+      10.42,
+      10.72,
+      11.42,
+      11.3,
+      10.89,
+      11.73,
+      11.92,
+      12.27,
+      14.29
+    ],
+    "spearman_input_position_vs_mean_output_rank": 0.78796992481203
+  }
+}

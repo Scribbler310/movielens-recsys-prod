@@ -1,11 +1,17 @@
-# Local LLM server for Phase 3 H1a (and Phase 4). Binaries and weights are READ from the serving project,
-# never modified (that folder is read-only to this project).
+# Local LLM servers for Phase 3 (H1a) and Phase 4 (reranker, H2). Binaries and weights are READ from the
+# serving project and from Ollama's model store, never modified. One model is served at a time.
 server_exe: C:/Users/badit/projects/llm-serving-bench/vendor/rocm/llama-server.exe   # llama.cpp b13468, ROCm
-model_gguf: C:/Users/badit/projects/llm-serving-bench/models/gguf/qwen3-4b-instruct-2507-Q8_0.gguf
-model_name: qwen3-4b-instruct-2507-Q8_0
 host: 127.0.0.1
 port: 8091
-ctx_size: 8192
-parallel: 4            # 4 slots of 2048 tokens; prompts here are under 200 tokens
+ctx_size: 16384
+parallel: 4            # 4 slots of 4096 tokens; reranker prompts are about 900 tokens, outputs about 500
 temperature: 0.0
 seed: 0
+default_model: qwen3_4b
+models:
+  qwen3_4b:
+    model_name: qwen3-4b-instruct-2507-Q8_0
+    gguf: C:/Users/badit/projects/llm-serving-bench/models/gguf/qwen3-4b-instruct-2507-Q8_0.gguf
+  qwen35_9b:            # Ollama's qwen3.5:9b blob (Q4_K_M); thinking disabled per request
+    model_name: qwen3.5-9b-Q4_K_M
+    gguf: C:/Users/badit/.ollama/models/blobs/sha256-02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d

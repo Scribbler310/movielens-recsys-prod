@@ -409,3 +409,59 @@ A general debugging method this log keeps returning to:
   - A pipe into `tail` hides the real exit code, so check for the expected output file.
   - Convert model outputs to a numeric dtype at the boundary.
   - "Resumable" has to mean saving during the run, not only at the end.
+
+### T34. llama-server silently ran on the CPU (17 tokens/s): the ROCm build couldn't load its GPU backend
+
+- **Symptom:** a reranker request took 46 s. H1a in Phase 3 had also been slower than expected (about 25 minutes for 2,202 prompts).
+- **How found:**
+  1. Timed four output formats to test the suspicion that the JSON-schema grammar was slow. Generation was 16.7 to 17.0 tokens/s **with or without** a schema, so the grammar wasn't the cause.
+  2. 17 tokens/s is far below the serving project's measurement for the same model and GPU (65 tokens/s at BF16, single request).
+  3. Windows GPU memory counters showed no process using more than 0.7 GB, while a 4B Q8 model on the GPU needs over 4 GB.
+  4. `llama-server.exe --list-devices` printed `Available devices: (none)` for the ROCm build. The Vulkan build listed the RX 9070 XT.
+- **Root cause:**
+  - The official `win-rocm` llama.cpp zip bundles the HIP runtime but not `hipblas.dll` / `rocblas.dll`. llama.cpp's release workflow expects them from AMD's ROCm Python wheels on PATH; the serving project documented this in its GUIDE step 1.4.
+  - Without them, `ggml-hip.dll` fails to load (Windows error 126) and llama.cpp **silently falls back to the CPU**.
+  - My start script also passed `--log-disable`, which hid the startup messages.
+- **Fix:** `scripts/llm_server.sh`:
+  - puts `_rocm_sdk_libraries/bin` and `_rocm_sdk_core/bin` from **this repo's own .venv** first on PATH. They're the ROCm 10.2 wheels PyTorch already uses, and they work with the b13468 ROCm build.
+  - **refuses to start** unless `--list-devices` shows `ROCm0`.
+  - passes `--device ROCm0` and keeps the server log.
+- **Verify:** `--list-devices` shows `ROCm0: AMD Radeon RX 9070 XT`. The server holds 6.6 GB of GPU memory, and the same reranker request takes 6.8 s at 107.5 tokens/s.
+- **Impact on H1a:** its answers came from the CPU backend. The model and weights are the same, but numerics differ slightly between backends, so a few temperature-0 answers may differ on GPU. H1a is re-run on the GPU as a robustness check and both results are reported (DECISIONS D4.x).
+- **Lesson:** a silent fallback is worse than a crash. Make the launcher assert the hardware you expect, never disable logs while bringing up a new setup, and compare new speeds against an earlier benchmark.
+
+### T35. 23% of reranker outputs failed validation: one duplicated movie at the very end of the list
+
+- **Symptom:** the 500-user reranker evaluation reported `fallback_duplicate_id` for 115 outputs (23%), even though a JSON schema constrains every `movie_id` to the 20 candidate IDs.
+- **How found:** the evaluation's status counts. The H2 preregistration says a condition with more than 10% fallbacks can't be tested, so this had to be understood before H2 ran.
+- **Diagnosis:**
+  - Read all 115 failing outputs from the cache. 109 repeat exactly one movie (6 repeat two), and the first repeat is at output position 19 or 20 (quartiles 18 to 19).
+  - The model loses track of which candidate it hasn't placed yet and repeats one at the end.
+  - The schema can't prevent this: an `enum` constrains each value, but "each value at most once" across array items isn't something llama.cpp's grammar conversion enforces (JSON Schema `uniqueItems` compares whole objects, and these differ in `short_reason`).
+- **Root cause:** a listwise output of 20 items with free-text reasons is long (about 700 tokens). A 4B model's bookkeeping slips at the tail.
+- **Fix:**
+  - Tail repair (PREREGISTRATION Amendment 3, written before any H2 output): when the first 10 entries are distinct valid IDs, later repeats are dropped and missing candidates appended in displayed order. Status `ok_tail_repaired`.
+  - A repeat in the top 10, an unknown ID, or unparseable output still falls back.
+  - The plan's strict rule is still computed and reported next to it.
+- **Verify:**
+  - `tests/test_reranker_parse.py` covers the strict and repaired rules.
+  - On the 500 users, fallbacks drop from 23% to 0.2% (1 output with a repeat in the top 10).
+  - The reranker's NDCG@10 difference from the retriever is −0.002 (strict) and −0.004 (repaired), with CIs containing 0 either way, so the repair doesn't change the conclusion.
+- **Lesson:** look at where the failures are before tightening or loosening a validator. Here every failure sat below the part of the list that's measured, which justified a narrow repair instead of discarding whole rankings.
+
+### T36. The same prompt at temperature 0 gives a different answer on the CPU and the GPU (4.5% of H1a scores)
+
+- **Symptom:** the H1a re-run on the GPU (D4.2) disagreed with the CPU run on 130 of 2,926 scores, although the model file, prompts, seed and temperature (0) were identical.
+- **How found:** joining the two score files on movieId and comparing each score column.
+- **Root cause:** not a bug. Temperature 0 makes decoding greedy, but the logits themselves come from floating-point matrix products, and the CPU and ROCm backends add them in different orders and precisions. When two tokens are nearly tied, a tiny difference picks the other one, and the rest of the answer follows from it. Batching several requests at once (`--parallel 4`) can have the same effect within one backend.
+- **Fix:** none needed. Record the backend with every LLM result (the GPU fix in T34 made this a reported field), keep the caches per backend, and treat a different backend as a robustness check, not a reproduction.
+- **Verify:** `reports/phase3/val/h1a.json` and `h1a_gpu.json` give the same conclusion: named-minus-masked +0.340 vs +0.343.
+- **Lesson:** "temperature 0" means repeatable on the same hardware and settings, not identical everywhere. Compare conclusions across backends, not raw outputs.
+
+### T37. The position-bias curve could have been an artifact of my own tail repair
+
+- **Symptom:** the audit chart showed later input positions ranked steadily lower. A reviewer could fairly ask whether the parser caused it.
+- **How found:** re-reading the Amendment 3 repair while writing up the audit: missing candidates are appended in the order they were shown, so an item the model dropped from a late position lands at the end, which pushes late positions down without any model bias.
+- **Fix:** `reranker_bias.py` now repeats the position statistics on outputs that needed no repair (`unrepaired_only` in the JSON, and a section in `reports/reranker_audit.md`).
+- **Verify:** on the 113 unrepaired outputs the effect holds: position 1 ranked first 18.6% (p = 1.9e-7), Spearman 0.79 between input position and mean output rank.
+- **Lesson:** after adding any repair or fallback, check every downstream statistic it could bias, and report the result without it.
