@@ -67,6 +67,8 @@ class TwoTowerCfg(BaseModel):
     shared_emb: bool = False
     pooling: str = Field(default="mean", pattern="^(mean|recency)$")
     recency_scale: float = Field(default=10.0, gt=0)
+    item_features: str = Field(default="id", pattern="^(id|llm)$")  # llm: content tower (Phase 3, D3.2b)
+    llm_variant: str = Field(default="full", pattern="^(full|masked)$")
     seed: int
     monitor_users: int = Field(ge=0)
 

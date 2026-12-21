@@ -20,10 +20,22 @@ def test_recall_and_ndcg_by_hand():
 
 def test_seen_and_unavailable_items_are_excluded():
     """Item 0 scores highest but is seen; item 1 is next but did not exist at tau. Neither may rank."""
-    items = pd.DataFrame({"first_ts_all": [0, 100, 0, 0], "is_head": [True, True, False, False],
-                          "item_cohort": ["established", "new", "established", "established"]})
-    ev = pd.DataFrame({"userId": [1], "user_cohort": ["new"], "tau": [50],
-                       "seen": [np.array([0], dtype=np.int32)], "targets": [np.array([2, 3], dtype=np.int32)]})
+    items = pd.DataFrame(
+        {
+            "first_ts_all": [0, 100, 0, 0],
+            "is_head": [True, True, False, False],
+            "item_cohort": ["established", "new", "established", "established"],
+        }
+    )
+    ev = pd.DataFrame(
+        {
+            "userId": [1],
+            "user_cohort": ["new"],
+            "tau": [50],
+            "seen": [np.array([0], dtype=np.int32)],
+            "targets": [np.array([2, 3], dtype=np.int32)],
+        }
+    )
 
     def score_fn(b):
         return torch.tensor([[10.0, 9.0, 1.0, 0.5]])
@@ -35,11 +47,18 @@ def test_seen_and_unavailable_items_are_excluded():
 
 def test_masking_does_not_modify_the_models_scores():
     """Regression for T22: a score_fn returning an expanded view must not be corrupted by masking."""
-    items = pd.DataFrame({"first_ts_all": [0, 0, 0], "is_head": [True, False, False],
-                          "item_cohort": ["established"] * 3})
-    ev = pd.DataFrame({"userId": [1, 2], "user_cohort": ["new", "new"], "tau": [5, 5],
-                       "seen": [np.array([0], dtype=np.int32), np.array([1], dtype=np.int32)],
-                       "targets": [np.array([1], dtype=np.int32), np.array([0], dtype=np.int32)]})
+    items = pd.DataFrame(
+        {"first_ts_all": [0, 0, 0], "is_head": [True, False, False], "item_cohort": ["established"] * 3}
+    )
+    ev = pd.DataFrame(
+        {
+            "userId": [1, 2],
+            "user_cohort": ["new", "new"],
+            "tau": [5, 5],
+            "seen": [np.array([0], dtype=np.int32), np.array([1], dtype=np.int32)],
+            "targets": [np.array([1], dtype=np.int32), np.array([0], dtype=np.int32)],
+        }
+    )
     pop = torch.tensor([3.0, 2.0, 1.0])
     _, per = evaluate(lambda b: pop.expand(len(b), 3), ev, items, device="cpu", topk=1)
     assert torch.equal(pop, torch.tensor([3.0, 2.0, 1.0]))

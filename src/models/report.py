@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-METRICS = ["recall@10", "recall@50", "ndcg@10", "tail_recall@10", "new_item_recall@10"]
+METRICS = ["recall@10", "recall@50", "ndcg@10", "tail_recall@10", "new_item_recall@10", "sparse_item_recall@10"]
 
 
 def load_family(split: str, prefix: str) -> tuple[pd.DataFrame, list[dict]]:
@@ -27,13 +27,19 @@ def load_family(split: str, prefix: str) -> tuple[pd.DataFrame, list[dict]]:
     if not files:
         raise FileNotFoundError(prefix)
     pers = [pd.read_parquet(f) for f in files]
-    summ = [json.loads((Path("reports/phase2") / split / f"{f.stem}.json").read_text()) for f in files]
+
+    def summary_path(stem: str) -> Path:
+        hits = [p for p in (Path("reports") / ph / split / f"{stem}.json" for ph in ("phase2", "phase3")) if p.exists()]
+        return hits[0]
+
+    summ = [json.loads(summary_path(f.stem).read_text()) for f in files]
     per = pers[0][["userId", "user_cohort"]].copy()
     for m in METRICS:
         # users with no tail / new-item targets are NaN in every seed: nanmean warns, result stays NaN
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            per[m] = np.nanmean(np.stack([p.set_index("userId").loc[per.userId, m].values for p in pers]), axis=0)
+            cols = [p.set_index("userId")[m] if m in p else pd.Series(np.nan, index=p.userId) for p in pers]
+            per[m] = np.nanmean(np.stack([c.loc[per.userId].values for c in cols]), axis=0)  # missing: older run
     return per, summ
 
 
@@ -50,12 +56,13 @@ def main() -> None:
     ap.add_argument("--split", default="val")
     ap.add_argument("--rows", nargs="+", required=True, help="label=file_prefix")
     ap.add_argument("--compare", nargs="*", default=[], help="labelA:labelB pairs")
+    ap.add_argument("--phase", default="phase2", help="folder under reports/ for ablation.md")
     args = ap.parse_args()
     fams, seeds = {}, {}
     lines = [
         "| Model | seeds | users | Recall@10 (all) | Recall@10 warm | Recall@10 new | Recall@50 | NDCG@10 | "
-        "Tail R@10 | New-item R@10 | Coverage@10 |",
-        "|" + "---|" * 11,
+        "Tail R@10 | New-item R@10 | Sparse-item R@10 | Coverage@10 |",
+        "|" + "---|" * 12,
     ]
     for spec in args.rows:
         label, prefix = spec.split("=", 1)
@@ -75,7 +82,8 @@ def main() -> None:
         lines.append(
             f"| {label} | {len(summ)} | {len(per):,} | {fmt(per, 'recall@10', True)} | {fmt(warm, 'recall@10')} | "
             f"{fmt(new, 'recall@10') if len(new) else 'n/a'} | {fmt(per, 'recall@50')} | {fmt(per, 'ndcg@10')} | "
-            f"{fmt(per, 'tail_recall@10')} | {fmt(per, 'new_item_recall@10')} | {cov:.4f} |"
+            f"{fmt(per, 'tail_recall@10')} | {fmt(per, 'new_item_recall@10')} | {fmt(per, 'sparse_item_recall@10')} | "
+            f"{cov:.4f} |"
         )
     if args.compare:
         lines += [
@@ -98,7 +106,7 @@ def main() -> None:
                 f"| {a} | {b} | {len(j):,} | {mean:+.4f} | [{lo:+.4f}, {hi:+.4f}] | "
                 f"{', '.join(f'{x:.4f}' for x in sa)} | {', '.join(f'{x:.4f}' for x in sb)} | {pval} |"
             )
-    out = Path("reports/phase2") / args.split / "ablation.md"
+    out = Path("reports") / args.phase / args.split / "ablation.md"
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
 

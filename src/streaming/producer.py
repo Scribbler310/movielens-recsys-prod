@@ -45,9 +45,7 @@ def create_topic(bootstrap: str, partitions: int, recreate: bool = False) -> Non
 
 def load_events(cfg, splits: list[str], limit: int | None) -> pd.DataFrame:
     root = cfg.processed_dir / "ratings_split"
-    parts = [
-        pd.read_parquet(root / f"split={s}", columns=["userId", "movieId", "rating", "timestamp"]) for s in splits
-    ]
+    parts = [pd.read_parquet(root / f"split={s}", columns=["userId", "movieId", "rating", "timestamp"]) for s in splits]
     df = pd.concat(parts).sort_values(["timestamp", "userId", "movieId"], kind="stable").reset_index(drop=True)
     return df.head(limit) if limit else df
 

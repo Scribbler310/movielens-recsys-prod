@@ -30,8 +30,9 @@ def committed_files(sink: Path) -> list[str]:
     we (TROUBLESHOOTING T15). Log entries hold container paths (file:/work/...), mapped to the repo."""
     meta = sink / "_spark_metadata"
     # only numbered log files: Hadoop also writes hidden .crc checksum files here
-    logs = sorted((f for f in meta.iterdir() if re.fullmatch(r"\d+(\.compact)?", f.name)),
-                  key=lambda f: int(f.name.split(".")[0]))
+    logs = sorted(
+        (f for f in meta.iterdir() if re.fullmatch(r"\d+(\.compact)?", f.name)), key=lambda f: int(f.name.split(".")[0])
+    )
     compact = [f for f in logs if f.name.endswith(".compact")]
     start = int(compact[-1].name.split(".")[0]) if compact else -1
     files: dict[str, bool] = {}
@@ -60,10 +61,18 @@ def main() -> None:
         batch = batch.head(args.limit)
     files = committed_files(Path("data/stream/events"))
     on_disk = len(list(Path("data/stream/events").rglob("*.parquet")))
-    stream = ds.dataset(files, format="parquet", partitioning=ds.partitioning(flavor="hive")).to_table(
-        columns=["userId", "movieId", "rating", "ts"]).to_pandas().rename(columns={"ts": "timestamp"})
-    rep: dict = {"batch_rows": len(batch), "stream_rows": len(stream),
-                 "committed_files": len(files), "uncommitted_files_on_disk": on_disk - len(files)}
+    stream = (
+        ds.dataset(files, format="parquet", partitioning=ds.partitioning(flavor="hive"))
+        .to_table(columns=["userId", "movieId", "rating", "ts"])
+        .to_pandas()
+        .rename(columns={"ts": "timestamp"})
+    )
+    rep: dict = {
+        "batch_rows": len(batch),
+        "stream_rows": len(stream),
+        "committed_files": len(files),
+        "uncommitted_files_on_disk": on_disk - len(files),
+    }
 
     key = ["userId", "movieId", "timestamp", "rating"]
     b = batch[key].astype({"userId": "int64", "movieId": "int64"}).sort_values(key).reset_index(drop=True)
@@ -72,7 +81,8 @@ def main() -> None:
     rep["stream_duplicates"] = int(s.duplicated().sum())
 
     pos = batch[batch.rating >= cfg.positive_threshold].sort_values(
-        ["userId", "timestamp", "movieId"], ascending=[True, False, False])
+        ["userId", "timestamp", "movieId"], ascending=[True, False, False]
+    )
     expect = pos.groupby("userId").head(cfg.history_len).groupby("userId").movieId.apply(set).to_dict()
     last = batch.groupby("userId").timestamp.max().to_dict()
     r = redis.Redis()
@@ -80,7 +90,7 @@ def main() -> None:
     pipe = r.pipeline(transaction=False)
     users = list(last)
     for i in range(0, len(users), 5000):
-        chunk = users[i:i + 5000]
+        chunk = users[i : i + 5000]
         for u in chunk:
             pipe.zrange(history_key(u), 0, -1)
             pipe.get(last_key(u))

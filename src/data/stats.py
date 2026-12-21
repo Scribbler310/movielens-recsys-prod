@@ -56,19 +56,28 @@ def main(argv: list[str] | None = None) -> dict:
         v["share"] = round(v["ratings"] / total, 4)
 
     ev = r.where(F.col("split") != "train")
+
     def shares(col: str) -> dict:
         out = {}
         for sp in ["val", "test"]:
             d = ev.where(F.col("split") == sp)
-            rows = d.groupBy(col).agg(
-                F.countDistinct("userId").alias("users"),
-                F.sum(F.col("is_pos").cast("int")).alias("positives"),
-                F.countDistinct("movieId").alias("items"),
-            ).collect()
+            rows = (
+                d.groupBy(col)
+                .agg(
+                    F.countDistinct("userId").alias("users"),
+                    F.sum(F.col("is_pos").cast("int")).alias("positives"),
+                    F.countDistinct("movieId").alias("items"),
+                )
+                .collect()
+            )
             tot = sum(x["positives"] for x in rows)
             out[sp] = {
-                x[col]: {"users": x["users"], "items": x["items"], "positives": x["positives"],
-                         "positive_share": round(x["positives"] / tot, 4)}
+                x[col]: {
+                    "users": x["users"],
+                    "items": x["items"],
+                    "positives": x["positives"],
+                    "positive_share": round(x["positives"] / tot, 4),
+                }
                 for x in rows
             }
         return out
@@ -79,7 +88,10 @@ def main(argv: list[str] | None = None) -> dict:
     # H1 eligibility: new items with >= 5 positives in the evaluation window
     s["h1_eligible_new_items"] = {
         sp: ev.where((F.col("split") == sp) & (F.col("item_cohort") == "new") & F.col("is_pos"))
-        .groupBy("movieId").count().where("count >= 5").count()
+        .groupBy("movieId")
+        .count()
+        .where("count >= 5")
+        .count()
         for sp in ["val", "test"]
     }
     s["genome"] = {
@@ -88,7 +100,9 @@ def main(argv: list[str] | None = None) -> dict:
         "positive_share_with_genome": {
             sp: round(
                 ev.where((F.col("split") == sp) & F.col("is_pos") & F.col("has_genome")).count()
-                / ev.where((F.col("split") == sp) & F.col("is_pos")).count(), 4)
+                / ev.where((F.col("split") == sp) & F.col("is_pos")).count(),
+                4,
+            )
             for sp in ["val", "test"]
         },
     }

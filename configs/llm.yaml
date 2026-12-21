@@ -1,0 +1,11 @@
+# Local LLM server for Phase 3 H1a (and Phase 4). Binaries and weights are READ from the serving project,
+# never modified (that folder is read-only to this project).
+server_exe: C:/Users/badit/projects/llm-serving-bench/vendor/rocm/llama-server.exe   # llama.cpp b13468, ROCm
+model_gguf: C:/Users/badit/projects/llm-serving-bench/models/gguf/qwen3-4b-instruct-2507-Q8_0.gguf
+model_name: qwen3-4b-instruct-2507-Q8_0
+host: 127.0.0.1
+port: 8091
+ctx_size: 8192
+parallel: 4            # 4 slots of 2048 tokens; prompts here are under 200 tokens
+temperature: 0.0
+seed: 0

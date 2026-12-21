@@ -26,8 +26,10 @@ def feats(pipeline, spark, which: str, table: str):
 def test_split_boundaries_are_strict(pipeline, ratings):
     """train < t1 <= val < t2 <= test, by timestamp."""
     t1, t2 = secs(pipeline.t1), secs(pipeline.t2)
-    b = {r["split"]: (r["lo"], r["hi"]) for r in
-         ratings.groupBy("split").agg(F.min("timestamp").alias("lo"), F.max("timestamp").alias("hi")).collect()}
+    b = {
+        r["split"]: (r["lo"], r["hi"])
+        for r in ratings.groupBy("split").agg(F.min("timestamp").alias("lo"), F.max("timestamp").alias("hi")).collect()
+    }
     assert b["train"][1] < t1 <= b["val"][0]
     assert b["val"][1] < t2 <= b["test"][0]
 
@@ -90,8 +92,7 @@ def test_new_items_have_no_train_ratings(ratings):
 
 def test_user_cohorts_follow_train_counts(pipeline, ratings):
     """warm: >= warm_min_train_positives train positives; new: no train ratings at all."""
-    tr = ratings.where(F.col("split") == "train").groupBy("userId").agg(
-        F.sum(F.col("is_pos").cast("int")).alias("p"))
+    tr = ratings.where(F.col("split") == "train").groupBy("userId").agg(F.sum(F.col("is_pos").cast("int")).alias("p"))
     ev = ratings.where(F.col("split") != "train").select("userId", "user_cohort").distinct()
     j = ev.join(tr, "userId", "left")
     k = pipeline.warm_min_train_positives

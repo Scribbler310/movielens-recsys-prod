@@ -42,8 +42,10 @@ SCHEMA = T.StructType(
 )
 OUT = Path("data/stream")
 # keep u:last as the max event time seen, whatever order batches arrive in
-MAX_SCRIPT = "local c = redis.call('GET', KEYS[1]); if (not c) or tonumber(ARGV[1]) > tonumber(c) then " \
-             "redis.call('SET', KEYS[1], ARGV[1]) end; return 1"
+MAX_SCRIPT = (
+    "local c = redis.call('GET', KEYS[1]); if (not c) or tonumber(ARGV[1]) > tonumber(c) then "
+    "redis.call('SET', KEYS[1], ARGV[1]) end; return 1"
+)
 
 
 def redis_client() -> redis.Redis:
@@ -182,28 +184,32 @@ def main(argv: list[str] | None = None) -> None:
 
     chk = Path(args.chk)
     builders = {
-        "raw": lambda: ev.drop("kafka_ts")
-        .writeStream.format("parquet")
-        .option("path", str(OUT / "events"))
-        .option("checkpointLocation", str(chk / "raw"))
-        .partitionBy("event_date")
-        .trigger(processingTime=args.trigger)
-        .start(),
-        "history": lambda: ev.writeStream.foreachBatch(
-            logged("history", write_history(cfg.history_len, cfg.positive_threshold))
-        )
-        .option("checkpointLocation", str(chk / "history"))
-        .trigger(processingTime=args.trigger)
-        .start(),
-        "trending": lambda: ev.where(F.col("rating") >= cfg.positive_threshold)
-        .withWatermark("event_ts", "2 hours")
-        .groupBy(F.window("event_ts", "24 hours", "6 hours"), "movieId")
-        .agg(F.count("*").alias("n"))
-        .writeStream.outputMode("update")
-        .foreachBatch(logged("trending", write_trending(args.keep_windows)))
-        .option("checkpointLocation", str(chk / "trending"))
-        .trigger(processingTime=args.trigger)
-        .start(),
+        "raw": lambda: (
+            ev.drop("kafka_ts")
+            .writeStream.format("parquet")
+            .option("path", str(OUT / "events"))
+            .option("checkpointLocation", str(chk / "raw"))
+            .partitionBy("event_date")
+            .trigger(processingTime=args.trigger)
+            .start()
+        ),
+        "history": lambda: (
+            ev.writeStream.foreachBatch(logged("history", write_history(cfg.history_len, cfg.positive_threshold)))
+            .option("checkpointLocation", str(chk / "history"))
+            .trigger(processingTime=args.trigger)
+            .start()
+        ),
+        "trending": lambda: (
+            ev.where(F.col("rating") >= cfg.positive_threshold)
+            .withWatermark("event_ts", "2 hours")
+            .groupBy(F.window("event_ts", "24 hours", "6 hours"), "movieId")
+            .agg(F.count("*").alias("n"))
+            .writeStream.outputMode("update")
+            .foreachBatch(logged("trending", write_trending(args.keep_windows)))
+            .option("checkpointLocation", str(chk / "trending"))
+            .trigger(processingTime=args.trigger)
+            .start()
+        ),
     }
     queries = {name: builders[name]() for name in args.queries}
     lead = next(iter(queries.values()))

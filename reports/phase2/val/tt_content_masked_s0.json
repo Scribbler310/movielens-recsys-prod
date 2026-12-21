@@ -1,0 +1,179 @@
+{
+  "model": "tt_content_masked_s0",
+  "params": {
+    "split": "val",
+    "loss": "standard_logq",
+    "temperature": 0.05,
+    "dim": 128,
+    "hidden": 256,
+    "batch_size": 4096,
+    "epochs": 4,
+    "lr": 0.001,
+    "weight_decay": 0.0,
+    "history_len": 50,
+    "use_genome": false,
+    "shared_emb": false,
+    "pooling": "mean",
+    "recency_scale": 10.0,
+    "item_features": "llm",
+    "llm_variant": "masked",
+    "seed": 0,
+    "monitor_users": 3000,
+    "train_minutes": 2.6
+  },
+  "users": 17209,
+  "coverage@10": 0.0285,
+  "all": {
+    "users": 17209,
+    "recall@10": {
+      "mean": 0.1727,
+      "ci95": [
+        0.1698,
+        0.1757
+      ],
+      "n": 17209
+    },
+    "recall@50": {
+      "mean": 0.2519,
+      "ci95": [
+        0.249,
+        0.2552
+      ],
+      "n": 17209
+    },
+    "ndcg@10": {
+      "mean": 0.1776,
+      "ci95": [
+        0.1744,
+        0.1805
+      ],
+      "n": 17209
+    },
+    "tail_recall@10": {
+      "mean": 0.0001,
+      "ci95": [
+        0.0,
+        0.0001
+      ],
+      "n": 9993
+    },
+    "new_item_recall@10": {
+      "mean": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "n": 6604
+    },
+    "sparse_item_recall@10": {
+      "mean": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "n": 5379
+    }
+  },
+  "warm": {
+    "users": 4631,
+    "recall@10": {
+      "mean": 0.0889,
+      "ci95": [
+        0.0847,
+        0.0933
+      ],
+      "n": 4631
+    },
+    "recall@50": {
+      "mean": 0.1768,
+      "ci95": [
+        0.1707,
+        0.1826
+      ],
+      "n": 4631
+    },
+    "ndcg@10": {
+      "mean": 0.0847,
+      "ci95": [
+        0.0807,
+        0.0886
+      ],
+      "n": 4631
+    },
+    "tail_recall@10": {
+      "mean": 0.0001,
+      "ci95": [
+        0.0,
+        0.0002
+      ],
+      "n": 3170
+    },
+    "new_item_recall@10": {
+      "mean": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "n": 2177
+    },
+    "sparse_item_recall@10": {
+      "mean": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "n": 1782
+    }
+  },
+  "new": {
+    "users": 12516,
+    "recall@10": {
+      "mean": 0.2036,
+      "ci95": [
+        0.2003,
+        0.2071
+      ],
+      "n": 12516
+    },
+    "recall@50": {
+      "mean": 0.2793,
+      "ci95": [
+        0.2759,
+        0.2827
+      ],
+      "n": 12516
+    },
+    "ndcg@10": {
+      "mean": 0.2119,
+      "ci95": [
+        0.2084,
+        0.2157
+      ],
+      "n": 12516
+    },
+    "tail_recall@10": {
+      "mean": 0.0,
+      "ci95": [
+        0.0,
+        0.0001
+      ],
+      "n": 6793
+    },
+    "new_item_recall@10": {
+      "mean": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "n": 4411
+    },
+    "sparse_item_recall@10": {
+      "mean": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "n": 3584
+    }
+  }
+}

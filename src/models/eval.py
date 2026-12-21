@@ -10,6 +10,7 @@ Per user:
   TailRecall@10 = same as Recall@10, over targets outside the head (top 20% of rated items by train
                ratings); users with at least one tail target
   NewItemRecall@10 = same, over targets with no train ratings; users with at least one such target
+  SparseItemRecall@10 = same, over targets with 1 to 19 train ratings (Phase 3)
 Catalog level:
   Coverage@10 = distinct items in anyone's top 10 / items available at the latest tau
 Confidence intervals: percentile bootstrap over users (1,000 resamples, seed 0).
@@ -43,6 +44,17 @@ def _ndcg(top: np.ndarray, targets: list[np.ndarray], k: int = 10) -> np.ndarray
     return out
 
 
+def mask_(scores: torch.Tensor, b: pd.DataFrame, first: torch.Tensor) -> torch.Tensor:
+    """In place: -inf for items not yet available at each user's tau and for items the user has seen."""
+    dev = scores.device
+    tau = torch.tensor(b.tau.values, device=dev)
+    scores[first[None, :] > tau[:, None]] = -torch.inf
+    rows = np.repeat(np.arange(len(b)), b["seen"].map(len).values)
+    cols = np.concatenate(b["seen"].values)
+    scores[torch.as_tensor(rows, device=dev), torch.as_tensor(cols, device=dev, dtype=torch.long)] = -torch.inf
+    return scores
+
+
 def rank_users(
     score_fn: Callable[[pd.DataFrame], torch.Tensor],
     ev: pd.DataFrame,
@@ -58,14 +70,7 @@ def rank_users(
         b = ev.iloc[s : s + batch_size]
         # clone: score_fn may return a view (e.g. one popularity vector expanded to B rows); masking a view in
         # place would write -inf into the model's own tensor (TROUBLESHOOTING T22)
-        scores = score_fn(b).to(device).float().clone()
-        tau = torch.tensor(b.tau.values, device=device)
-        scores[first[None, :] > tau[:, None]] = -torch.inf
-        rows = np.repeat(np.arange(len(b)), b["seen"].map(len).values)
-        cols = np.concatenate(b["seen"].values)
-        scores[
-            torch.as_tensor(rows, device=device), torch.as_tensor(cols, device=device, dtype=torch.long)
-        ] = -torch.inf
+        scores = mask_(score_fn(b).to(device).float().clone(), b, first)
         tops.append(torch.topk(scores, topk, dim=1).indices.cpu().numpy())
     return np.concatenate(tops)
 
@@ -76,12 +81,15 @@ def metrics_from_top(top: np.ndarray, ev: pd.DataFrame, items: pd.DataFrame) -> 
     is_new = (items.item_cohort == "new").values
     tail = [t[~is_head[t]] for t in targets]
     new = [t[is_new[t]] for t in targets]
+    is_sparse = (items.item_cohort == "sparse").values
+    sparse = [t[is_sparse[t]] for t in targets]
     per = pd.DataFrame({"userId": ev.userId.values, "user_cohort": ev.user_cohort.values})
     for k in KS:
         per[f"recall@{k}"] = _per_user(top, targets, None, k)
     per["ndcg@10"] = _ndcg(top, targets)
     per["tail_recall@10"] = _per_user(top, targets, tail, 10)
     per["new_item_recall@10"] = _per_user(top, targets, new, 10)
+    per["sparse_item_recall@10"] = _per_user(top, targets, sparse, 10)
     return per
 
 

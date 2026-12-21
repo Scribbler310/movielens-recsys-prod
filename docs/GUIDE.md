@@ -326,3 +326,82 @@ It takes about 45 minutes. Results are in `reports/phase2/test/ablation.md` and 
 - MLflow lists every run under the experiment for its split.
 
 **Phase 2 errors:** T21 to T29. T28 (ALS long-tail recall of exactly zero) turned out to be a real effect, not a bug. T29 fixed the test cohort labels.
+
+## Phase 3: LLM embeddings, cold-start retrieval, and the H1 leakage test
+
+Goal: embed every movie with a local LLM, build a cold tower for movies with little or no history, merge it with the warm two-tower by rank percentile, and test whether the LLM's memory of how films were received inflates cold-start results (H1). Reasoning: DECISIONS D3.1 to D3.8. H1 protocol: PREREGISTRATION (including Amendment 1).
+
+### 3.0 Data fix before embedding: tag mojibake (T30)
+
+```bash
+docker compose run --rm spark python -m src.data.ingest_spark --only tags     # repair, then rewrite tags only
+docker compose run --rm spark python -m src.data.features_spark --cutoff t1
+docker compose run --rm spark python -m src.data.features_spark --cutoff t2
+```
+
+**Verify:** `pytest tests/test_text_fix.py` gives 2 passed. Movie 3's top tags show `comedinha de velhinhos engraçada` once.
+
+### 3.1 Embeddings (`src/llm/embeddings.py`)
+
+```bash
+ollama list | grep qwen3-embedding        # qwen3-embedding:0.6b must be present (639 MB, already installed)
+for s in val test; do for v in full masked; do
+  .venv/Scripts/python -m src.llm.embeddings --split $s --variant $v
+done; done
+```
+
+- **What it does:** builds one text per movie (D3.1), embeds it through Ollama in batches of 32 (T31 explains why not 256), caches each vector by text hash under `data/full/llm/emb_cache/`, and writes `processed/model/<split>/llm_<variant>.npy` (62,423 × 1024, unit vectors) plus the texts used.
+- **Time:** about 15 minutes in total. Identical texts are embedded once, and a re-run only embeds what's missing.
+- **Verify:**
+  - Each run prints `"shape": [62423, 1024]`.
+  - `pytest tests/test_llm_text.py` checks that the masked text never contains the title.
+  - Look at the texts: `python -c "import pandas as pd; print(pd.read_parquet('data/full/processed/model/val/llm_masked_texts.parquet').text.head())"`.
+
+### 3.2 Cold towers and merge (`src/models/cold.py`, content mode in `src/models/two_tower.py`)
+
+```bash
+# (b) content tower: the two-tower with item IDs replaced by a projection of the LLM vector
+.venv/Scripts/python -m src.models.two_tower --loss standard_logq --item-features llm --llm-variant full --name tt_content_full_s0
+# sweep the cold weight w for each cold list (D3.3); every w is logged as merge_<cold>_<variant>_w<w>
+.venv/Scripts/python -m src.models.cold --split val --cold zeroshot --variant full
+.venv/Scripts/python -m src.models.cold --split val --cold content  --variant full --content-ckpt tt_content_full_s0
+.venv/Scripts/python -m src.models.cold --split val --cold trending --variant full                    # exploratory
+.venv/Scripts/python -m src.models.cold --split val --cold trending_content --variant full --content-ckpt tt_content_full_s0
+```
+
+- **Verify:**
+  - `pytest tests/test_merge.py` gives 5 hand-checked merge cases.
+  - At w = 0 every sweep reproduces the warm model exactly (Recall@10 0.1848).
+  - Results are in `reports/phase3/val/merge_*.json`.
+
+### 3.3 H1a: does the LLM know how new movies were received? (`src/llm/h1_leakage.py`)
+
+```bash
+bash scripts/llm_server.sh start          # llama-server (ROCm) + Qwen3-4B-Instruct Q8_0 from the serving project, port 8091
+.venv/Scripts/python -m src.llm.h1_leakage --split val
+bash scripts/llm_server.sh stop
+```
+
+- **Cost:** 2,926 prompts (2,202 unique), about 25 minutes while the GPU is shared with other jobs. Answers are cached every 200, so an interrupted run resumes.
+- **Output:** `reports/phase3/val/h1a.json`, plus per-movie scores and prompts in `data/full/llm/h1a_scores_val.parquet`.
+- **Verify:**
+  - `invalid_outputs` is 0.
+  - Open the per-movie file and compare named and masked scores for films you know.
+
+### 3.4 H1b: does that knowledge inflate cold-start metrics? (`src/llm/h1b_inflation.py`)
+
+```bash
+.venv/Scripts/python -m src.models.two_tower --loss standard_logq --item-features llm --llm-variant masked --name tt_content_masked_s0
+.venv/Scripts/python -m src.llm.h1b_inflation --split val
+```
+
+- **Output:** `reports/phase3/val/h1b.json`, covering the primary (zero-shot, w = 1), secondary (content tower) and pre-registered (w = 0) settings.
+- **Verify:** `prereg_selected_w0_identical_lists` is `true`, which confirms why Amendment 1 was needed.
+
+### 3.5 Test runs (once)
+
+```bash
+bash scripts/phase3_test_eval.sh
+```
+
+**Errors hit in Phase 3:** T30 to T33 in TROUBLESHOOTING.md.

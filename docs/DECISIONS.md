@@ -258,3 +258,144 @@ All models were refit on data before t2 and scored on 17,910 test users. Full ta
 5. **The genome gives a small, consistent gain** in overall recall (+0.004 on validation, +0.006 on test).
 
 **Open observation:** new-item recall for the genome model fell from 0.026 (validation) to 0.0004 (test), although 83% of new-item test targets have genome vectors. Not yet explained. It's carried into Phase 3, where cold-start retrieval is the focus.
+
+## Phase 3: LLM embeddings and cold-start retrieval
+
+Written before any Phase 3 retrieval result existed (2026-12-20). The selection rules in D3.4 are fixed here, so the cold weight and cold tower can't be chosen by looking at test numbers, or by trying rules on validation until one looks good.
+
+### D3.1 Item text and embedding model
+
+- **Text:** `"Title (Year) | Genres | top tags"`, as in the plan. Tags are the 10 most-used tags applied **before the split's cutoff** (t1 for val, t2 for test), after the mojibake repair (T30).
+- **Embedding model:** local `qwen3-embedding:0.6b` through Ollama, 1024-d, L2-normalized. It was already installed, and it's the model named in PREREGISTRATION H1b.
+- **Masked variant (H1b):** `"Year | Genres | top tags"`; the title is never shown.
+- **Consequence:** new items have no tags before the cutoff by definition, so their text is only title, year and genres (masked: year and genres). That's the honest cold-start information.
+- **Determinism:** identical text gives bit-identical vectors whether embedded alone or in a batch, so vectors are cached by text hash and the run is resumable (T31).
+
+### D3.2 Two cold towers, chosen on validation
+
+- **(a) Zero-shot content similarity.**
+  - User vector: the normalized mean of the LLM vectors of the user's history (the same up-to-50 positives as the two-tower model).
+  - Item score: cosine with each cold item's LLM vector.
+  - No training, so it can't learn popularity.
+- **(b) Trained content tower.** The Phase 2 two-tower with the item-ID embedding replaced by a learned linear projection of the frozen LLM vector. The user tower pools the same projected vectors.
+  - Trained on warm interactions with standard logQ, the Phase 2 configuration.
+  - It can score any movie with text, including new ones.
+  - This follows the plan's brief (a content tower trained on warm items, unit-normalized outputs) and adds the "two-tower + LLM embeddings" ablation row.
+
+### D3.3 Pools and rank-percentile merge
+
+- **Warm list:** the best Phase 2 two-tower (standard logQ + genome, seed 0) over all available items. This is the "warm-only" baseline, identical to its Phase 2 row.
+- **Cold list:** the cold tower over **cold items**, those with fewer than 20 training ratings (new plus sparse, the plan's definitions).
+- **Merge:** per user, after the usual masking (seen items, items not yet available at τ), take the top K = 100 from each list.
+  - Percentile p = 1 − rank/K, with rank counted from 0.
+  - Merged score: max(p_warm, w · p_cold). A tie goes to the warm item.
+  - Raw scores are never compared across models (the plan's requirement), because their scales are unrelated.
+  - A cold item outranks warm rank r only when w · (1 − r_cold/K) > 1 − r/K. So w must be close to 1 for cold items to reach the top 10.
+- **Weight grid:** w ∈ {0, 0.80, 0.85, 0.90, 0.92, 0.94, 0.96, 0.98, 1.0}.
+
+### D3.4 Selection rule (fixed in advance)
+
+- **On validation:** for each cold tower, choose w to **maximize new-item Recall@10 subject to overall Recall@10 ≥ 98% of warm-only**.
+- **Cold tower:** the one with the higher new-item Recall@10 at its chosen w. If they're within 0.002, the zero-shot tower wins (simpler, and it can't leak popularity through training).
+- **Test:** the chosen tower and w are applied once.
+- **Reported metrics:**
+  - Recall@10 on interactions with **new** items and with **sparse** items, for warm-only versus merged (plan 3.4).
+  - Overall Recall@10, NDCG@10 and long-tail Recall@10.
+  - The full w curve on validation.
+
+### D3.5 H1 runs as preregistered
+
+H1a and H1b follow docs/PREREGISTRATION.md exactly, on the validation split (new items relative to t1). Any deviation is added there as a dated amendment, never edited in.
+
+### D3.6 Validation results and the D3.4 selection
+
+- **Warm model:** two-tower with genome, seed 0. Overall Recall@10 0.1848, new-item Recall@10 0.0244, sparse-item Recall@10 0.0006.
+- **Rule outcome:** the D3.4 constraint requires overall Recall@10 ≥ 0.1811 (98% of warm-only).
+
+| Cold tower | Best new-item R@10 meeting the constraint | At w = 0.92 (one cold slot): overall / new-item | At w = 1.0: overall / new-item |
+|---|---|---|---|
+| (a) zero-shot | 0.0244 (w ≤ 0.90, no merge) | 0.169 / 0.023 | 0.103 / 0.016 |
+| (b) content tower | 0.0244 (w ≤ 0.90, no merge) | 0.169 / 0.023 | 0.104 / 0.027 |
+
+- **Selected: w = 0 for both, so the merged system is the warm model.** Both towers tie at 0.0244, and the tie rule picks zero-shot, which makes no difference at w = 0.
+- **Why the merge can't help:**
+  - With K = 100, cold movies first enter the top 10 at w = 0.92, and they enter at slot 10. Any injection costs at least that slot.
+  - Both LLM towers' best cold movie is worth less than the warm model's tenth. Injecting it lowers overall recall by 8.5%, and new-item recall doesn't improve until w ≥ 0.94.
+- **Diagnosis** (1,000 validation users, zero-shot cold top 10 versus actual new-movie targets):
+
+  | | Cold top 10 | Actual new-movie targets |
+  |---|---|---|
+  | Median release year | 2007 | 2016 |
+  | Released 2015 or later | 19% | 87% |
+  | Median positives in the validation window | 0 | 525 |
+
+  The cold pool is 48,404 movies, 27,732 of them new. Text similarity favours obscure movies that read like the user's history, but the "cold" movies people actually watch are recent releases that are already popular.
+- **The content tower alone, as a full retriever:** overall Recall@10 0.172, nearly the ID model's 0.179 with no item IDs at all. But its new-item Recall@10 is 0.0002: it almost never ranks a new movie in the top 10.
+
+### D3.7 Exploratory: a trending cold list (not pre-specified, chosen after D3.6)
+
+- **Motivation:** recent popularity (Phase 2) has new-item Recall@10 of 0.081, three times anything LLM-based.
+- **Two extra cold lists** through the same merge:
+  - **trending:** cold movies ranked by positives in the 30 days strictly before each user's τ. That's known at τ, and it's what the streaming job keeps in Redis (D1.8).
+  - **trending_content:** each user's top 200 trending cold movies, re-ordered by the content tower.
+
+| Cold list | w = 0.92: overall / new-item / long-tail R@10 | w = 1.0: overall / new-item |
+|---|---|---|
+| warm only (w = 0) | 0.185 / 0.024 / 0.011 | |
+| trending | 0.178 / **0.099** / 0.050 | 0.134 / 0.245 |
+| trending_content | 0.175 / 0.078 / 0.037 | 0.116 / 0.089 |
+
+- **Results:**
+  - One trending slot multiplies new-item recall by 4 and long-tail recall by 4.6, for −3.8% overall. That's still outside the 98% rule, so it isn't "selected", but it's far better than the LLM towers.
+  - Re-ordering trending candidates by LLM content makes things **worse**, so in this data the LLM content signal doesn't personalize even among movies that are trending.
+- **Reading:** in MovieLens, demand for new movies follows what's popular right now, not what a movie is about.
+
+### D3.8 H1 results (validation; PREREGISTRATION H1, Amendment 1)
+
+**H1a: the LLM knows how new movies were received. Supported.**
+- **Setup:** 688 new movies with at least 5 positives in the validation window; Qwen3-4B-Instruct-2507 Q8_0, temperature 0; 0 invalid outputs.
+
+| Score | Spearman with positives in the window |
+|---|---|
+| named ("Title (Year)") | **0.446** |
+| masked ("A {year} film; genres: ...") | 0.107 |
+| genre-and-year model fit on train-window items (reference) | −0.006 |
+
+- **Difference:** named minus masked = **+0.340, 95% CI [0.247, 0.430]**.
+- **Sparse movies (secondary, 775):** +0.100, CI [0.002, 0.200].
+- **Meaning:** genre and year carry almost no popularity signal. The title lets the model recall how a 2016 to 2018 film was actually received, which is information that didn't exist at the cutoff.
+
+**H1b (amended): the title inflates cold-start retrieval, and only on famous movies. Supported.**
+- **Metric:** Recall@10 on new-movie targets, 6,604 users.
+
+| Retrieval | Full text | Masked text | Difference [95% CI] | Gain by named-score tercile (bottom / middle / top) |
+|---|---|---|---|---|
+| **Primary:** zero-shot, w = 1 | 0.0158 | 0.0139 | +0.0018 [+0.0009, +0.0029] | 0.000 / −0.0005 / **+0.0021** |
+| Secondary: content tower, w = 1 | 0.0270 | 0.0134 | +0.0136 [+0.0112, +0.0160] | +0.0014 / 0.000 / **+0.0165** |
+| Pre-registered w = 0 | identical lists | | 0 by construction | |
+
+- **Primary test:** top-minus-bottom tercile gain is +0.0021 [+0.0010, +0.0034]. Both conditions are met, so inflation is supported.
+- **Content tower:** training on titles **doubles** its new-movie recall, and the whole gain is on movies the LLM rates as famous (named score 6 to 10).
+- **Limit, as preregistered:** titles also carry legitimate content (franchise, sequel). That this gain sits entirely in the "famous" tercile, with none in the bottom tercile, points to remembered reception.
+
+**Reporting rule applied:** H1a and H1b are both supported, so the README reports the masked-text cold-start numbers as the conservative result, next to the full-text ones.
+
+### D3.9 Test results (run once, configs frozen from validation)
+
+- **Full tables:** `reports/phase3/{val,test}/ablation.md`.
+- **Warm model** (genome two-tower, seed 0, refit through t2): overall Recall@10 0.174, new-item 0.0003, long-tail 0.002.
+
+| Test | Overall R@10 | New-item R@10 | Long-tail R@10 |
+|---|---|---|---|
+| warm only (= the D3.4-selected system, w = 0) | 0.174 | 0.0003 | 0.002 |
+| content tower alone (no item IDs) | 0.172 | 0.0000 | 0.0002 |
+| + zero-shot LLM tower, w = 0.92 | 0.160 | 0.0014 | 0.002 |
+| + content LLM tower, w = 0.92 | 0.160 | 0.0007 | 0.002 |
+| + trending (exploratory), w = 0.92 | 0.168 | **0.071** | **0.039** |
+| + trending (exploratory), w = 1.0 | 0.126 | 0.222 | 0.125 |
+
+**Conclusions, holding on both validation and test:**
+1. **The LLM cold towers don't improve cold-start retrieval in this setup.** Under the pre-fixed rule the merge selects w = 0. Forcing one cold slot costs about 8% of overall recall for almost no new-movie gain.
+2. **What finds new movies people watch is time-local popularity**, known at τ and maintained by the streaming job: about 0.07 to 0.10 new-item Recall@10 for −4% overall. LLM content doesn't even help re-order trending candidates.
+3. **The LLM's memory of reception leaks into cold-start retrieval (H1, D3.8).** Using titles doubles the content tower's new-movie recall, all of it on movies the LLM rates as famous. A cold-start evaluation that embeds titles with a post-2019 LLM overstates real cold-start ability.
+4. **The content tower is a strong retriever for warm movies** (0.172 against the ID model's 0.174 on test) with no item-ID table, which matters for serving: every movie with text gets a vector. It just doesn't solve cold start here.

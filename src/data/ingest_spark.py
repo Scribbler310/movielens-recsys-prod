@@ -16,6 +16,7 @@ from pyspark.sql import types as T
 
 from src.config import DataCfg, load_data_cfg
 from src.data.spark import get_spark
+from src.data.text_fix import repair_mojibake
 
 SCHEMAS = {
     "ratings": "userId INT, movieId INT, rating DOUBLE, timestamp LONG",
@@ -45,29 +46,42 @@ def user_filter(df: DataFrame, cfg: DataCfg) -> DataFrame:
     return df.where(F.pmod(F.xxhash64("userId"), F.lit(100)) < cfg.sample.user_percent)
 
 
+def write_tags(spark, cfg: DataCfg) -> int:
+    """Tags with upstream mojibake repaired BEFORE lowercasing (lowercasing breaks the round trip, T30)."""
+    fix = F.udf(repair_mojibake, T.StringType())
+    tags = user_filter(read_csv(spark, cfg, "tags"), cfg)
+    tags = (
+        tags.where(F.col("tag").isNotNull())
+        .withColumn("tag", fix(F.col("tag")))
+        .withColumn("tag_norm", F.lower(F.trim(F.col("tag"))))
+        .withColumn("ts", F.timestamp_seconds("timestamp"))
+    )
+    tags.write.mode("overwrite").parquet(str(cfg.parquet_dir / "tags"))
+    return spark.read.parquet(str(cfg.parquet_dir / "tags")).count()
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sample", action="store_true")
     ap.add_argument("--config", default="configs/data.yaml")
+    ap.add_argument("--only", choices=["tags"], help="rewrite just this table (T30 tag repair)")
     args = ap.parse_args(argv)
     cfg = load_data_cfg(args.config, sample=args.sample)
     spark = get_spark("ingest")
     out = cfg.parquet_dir
     counts = {}
 
+    if args.only == "tags":
+        print(json.dumps({"tags": write_tags(spark, cfg)}))
+        spark.stop()
+        return
+
     ratings = user_filter(read_csv(spark, cfg, "ratings"), cfg)
     ratings = ratings.withColumn("ts", F.timestamp_seconds("timestamp")).withColumn("year", F.year("ts"))
     ratings.repartition("year").write.mode("overwrite").partitionBy("year").parquet(str(out / "ratings"))
     counts["ratings"] = spark.read.parquet(str(out / "ratings")).count()
 
-    tags = user_filter(read_csv(spark, cfg, "tags"), cfg)
-    tags = (
-        tags.where(F.col("tag").isNotNull())
-        .withColumn("tag_norm", F.lower(F.trim(F.col("tag"))))
-        .withColumn("ts", F.timestamp_seconds("timestamp"))
-    )
-    tags.write.mode("overwrite").parquet(str(out / "tags"))
-    counts["tags"] = tags.count()
+    counts["tags"] = write_tags(spark, cfg)
 
     movies = read_csv(spark, cfg, "movies")
     year_re = r"\((\d{4})\)\s*$"

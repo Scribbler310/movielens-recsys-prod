@@ -109,9 +109,11 @@ def main(argv: list[str] | None = None) -> None:
 
     # genome: static, written once per output dir
     g = spark.read.parquet(str(pq / "genome_scores"))
-    genome = g.groupBy("movieId").agg(
-        F.sort_array(F.collect_list(F.struct("tagId", "relevance"))).alias("s")
-    ).select("movieId", F.col("s.relevance").cast("array<float>").alias("genome"))
+    genome = (
+        g.groupBy("movieId")
+        .agg(F.sort_array(F.collect_list(F.struct("tagId", "relevance"))).alias("s"))
+        .select("movieId", F.col("s.relevance").cast("array<float>").alias("genome"))
+    )
     genome.write.mode("overwrite").parquet(str(cfg.processed_dir / "genome"))
 
     u = spark.read.parquet(str(out / "users"))

@@ -69,4 +69,15 @@ A movie's title is legitimately known at cold-start time, and so is its content.
 
 ## Amendments
 
-(none yet)
+### Amendment 1 (2026-12-20): H1b retrieval setting
+
+**Written before any masked-variant retrieval result was computed.** The masked embeddings exist, but no retrieval with them has been run. The H1a run was still in progress, so no H1a scores, terciles or correlations had been seen either.
+
+**What happened.** The Phase 3 selection rule (DECISIONS D3.4) chooses the cold weight w that maximizes new-item Recall@10 while keeping overall Recall@10 at 98% or more of warm-only. On validation it selected **w = 0 for both cold towers**: every weight that lets cold movies into the top 10 costs more than 2% overall recall (DECISIONS D3.6). With w = 0 the merged retrieval is identical to warm-only and never uses the LLM vectors, so the preregistered H1b difference (full minus masked) is identically zero and tests nothing.
+
+**Amended H1b.** Everything else in H1b is unchanged: the same metric (Recall@10 on interactions with new items), paired bootstrap over users (10,000 resamples, seed 0), tercile concentration check on the H1a named score, and decision rule. Only the retrieval setting changes:
+1. **Primary:** the merge at **w = 1.0** with the **zero-shot** cold tower, which gives the LLM text the most influence on the merged list. The zero-shot tower has no training, so full and masked differ only in the text embedded.
+2. **Secondary (reported, not tested):** the same at w = 1.0 with the content tower trained on full text versus one trained on masked text (same configuration, seed 0).
+3. **Also reported:** the preregistered setting (w = 0), which is identically zero.
+
+**Why this is the most faithful repair.** H1b asks whether knowledge carried by the title inflates cold-start metrics. That question needs a retrieval setting where the cold tower actually affects the ranking, and w = 1.0 is the setting where it matters most. Choosing w = 1.0 doesn't depend on any masked result.

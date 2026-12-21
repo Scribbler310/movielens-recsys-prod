@@ -27,12 +27,12 @@ def flat(summary: dict) -> dict:
     return out
 
 
-def log_result(name: str, split: str, params: dict, summary: dict, per: pd.DataFrame) -> None:
+def log_result(name: str, split: str, params: dict, summary: dict, per: pd.DataFrame, phase: str = "phase2") -> None:
     setup()
     with mlflow.start_run(run_name=f"{name}-{split}"):
         mlflow.log_params({**params, "split": split, "model": name})
         mlflow.log_metrics(flat(summary))
-        rep = Path("reports/phase2") / split
+        rep = Path("reports") / phase / split
         rep.mkdir(parents=True, exist_ok=True)
         (rep / f"{name}.json").write_text(json.dumps({"model": name, "params": params, **summary}, indent=2))
         mlflow.log_artifact(str(rep / f"{name}.json"))

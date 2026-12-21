@@ -2,7 +2,7 @@
 
 A production-style movie recommender on MovieLens 25M: time-based splits with leakage tests, Spark ALS and a two-tower model with corrected logQ, LLM cold-start retrieval, an audited LLM reranker, and MLflow, FastAPI and Docker. It runs locally on an AMD GPU, with no paid services.
 
-Status: Phase 2 (baselines and two-tower retrieval) done. See [docs/GUIDE.md](docs/GUIDE.md) for every step and [docs/DECISIONS.md](docs/DECISIONS.md) for why.
+Status: Phase 3 (LLM embeddings, cold-start retrieval, LLM leakage test) done. See [docs/GUIDE.md](docs/GUIDE.md) for every step and [docs/DECISIONS.md](docs/DECISIONS.md) for why.
 
 ## Setup (Windows, AMD GPU)
 
@@ -35,6 +35,28 @@ MovieLens 25M (GroupLens). Its license forbids redistribution, so the data is do
 - **ALS with fold-in** (user factors solved from recent history) is the strongest retriever, but never surfaces long-tail or new movies.
 
 Full ablation, paired tests and reasoning: [docs/DECISIONS.md](docs/DECISIONS.md) D2.1 to D2.7.
+
+## Cold start and LLM hindsight leakage (Phase 3)
+
+Every movie was embedded with a local LLM (`qwen3-embedding:0.6b`, text "Title (Year) | Genres | tags before the cutoff"). Two cold towers were built: zero-shot text similarity, and a two-tower trained on LLM vectors instead of item IDs. Each was merged with the warm model by rank percentile.
+
+| Test set (17,910 users), one cold slot (w = 0.92) | Overall Recall@10 | New-item Recall@10 |
+|---|---|---|
+| Warm two-tower only | 0.174 | 0.0003 |
+| + LLM cold tower (zero-shot / trained) | 0.160 / 0.160 | 0.0014 / 0.0007 |
+| + "trending before τ" cold list (exploratory) | 0.168 | **0.071** |
+
+- **The LLM cold towers don't help here.** The pre-fixed selection rule chooses no merge.
+- **Time-local popularity finds the new movies people watch.** The streaming job already keeps it in Redis.
+- **Pre-registered leakage test (H1):** a local Qwen3-4B, asked how popular a 2016 to 2018 film became, tracks the films' real reception far better when shown the title (Spearman 0.45) than when shown only genre and year (0.11). Difference +0.34, 95% CI [0.25, 0.43].
+- **Effect on retrieval:** embedding titles doubles the trained cold tower's new-movie Recall@10 at w = 1. The whole gain is on movies the LLM rates as famous, so it's remembered reception, not cold-start skill.
+
+| Cold-start new-movie Recall@10, validation, w = 1 | Title shown | Title masked (conservative) |
+|---|---|---|
+| Zero-shot cold tower | 0.0158 | 0.0139 |
+| Trained cold tower | 0.0270 | 0.0134 |
+
+Protocol, amendment and all numbers: [docs/PREREGISTRATION.md](docs/PREREGISTRATION.md) and [docs/DECISIONS.md](docs/DECISIONS.md) D3.1 to D3.9.
 
 ## Streaming
 

@@ -37,16 +37,31 @@ DEV = "cuda" if torch.cuda.is_available() else "cpu"
 
 
 class TwoTower(nn.Module):
-    def __init__(self, n_items: int, cfg: TwoTowerCfg, genome: torch.Tensor | None, has_genome: torch.Tensor):
+    def __init__(
+        self,
+        n_items: int,
+        cfg: TwoTowerCfg,
+        genome: torch.Tensor | None,
+        has_genome: torch.Tensor,
+        llm: torch.Tensor | None = None,
+    ):
         super().__init__()
         d, h = cfg.dim, cfg.hidden
-        self.item_emb = nn.Embedding(n_items, d)
-        nn.init.normal_(self.item_emb.weight, std=0.05)
-        # shared_emb: the user tower pools the same item embeddings the item tower uses (one space, as in
-        # ALS fold-in); otherwise history items get their own table
-        self.hist_emb = self.item_emb if cfg.shared_emb else nn.Embedding(n_items, d)
-        if not cfg.shared_emb:
-            nn.init.normal_(self.hist_emb.weight, std=0.05)
+        self.content = llm is not None
+        if self.content:
+            # content tower (D3.2b): no item-ID embedding; an item is a learned projection of its frozen LLM
+            # vector, so any movie with text (including never-rated ones) gets a meaningful representation
+            self.register_buffer("llm", llm, persistent=False)  # frozen, rebuilt from llm_<variant>.npy
+            self.llm_proj = nn.Linear(llm.shape[1], d)
+            self.item_emb = self.hist_emb = self._project
+        else:
+            self.item_emb = nn.Embedding(n_items, d)
+            nn.init.normal_(self.item_emb.weight, std=0.05)
+            # shared_emb: the user tower pools the same item embeddings the item tower uses (one space, as in
+            # ALS fold-in); otherwise history items get their own table
+            self.hist_emb = self.item_emb if cfg.shared_emb else nn.Embedding(n_items, d)
+            if not cfg.shared_emb:
+                nn.init.normal_(self.hist_emb.weight, std=0.05)
         # pooling weights over history positions (newest first): uniform, or exponential decay
         L = cfg.history_len
         w = torch.ones(L) if cfg.pooling == "mean" else torch.exp(-torch.arange(L) / cfg.recency_scale)
@@ -59,6 +74,9 @@ class TwoTower(nn.Module):
             self.genome_proj = nn.Linear(genome.shape[1], d)
         else:
             self.genome = None
+
+    def _project(self, ids: torch.Tensor) -> torch.Tensor:
+        return self.llm_proj(self.llm[ids])
 
     def user(self, hist: torch.Tensor) -> torch.Tensor:  # hist [B, L], -1 = padding
         valid = (hist >= 0).float()
@@ -109,11 +127,20 @@ class Batches:
             yield hist, self.items[p]
 
 
-def score_fn_factory(model: TwoTower, items: pd.DataFrame, L: int):
+def item_matrix(model: TwoTower, items: pd.DataFrame) -> torch.Tensor:
+    """All item vectors [n_items, d], unit norm. ID model: untrained rows (no train positives) are zeroed."""
     with torch.no_grad():
+        dev = model.pos_w.device
+        ids = torch.arange(len(items), device=dev)
+        if model.content:
+            return model.item(ids)
         emb = model.item_emb.weight.detach().clone()
-        emb[torch.tensor(items.n_train_pos.values == 0, device=emb.device)] = 0.0  # untrained rows
-        V = model.item(torch.arange(len(items), device=emb.device), id_emb=emb)
+        emb[torch.tensor(items.n_train_pos.values == 0, device=dev)] = 0.0
+        return model.item(ids, id_emb=emb)
+
+
+def score_fn_factory(model: TwoTower, items: pd.DataFrame, L: int):
+    V = item_matrix(model, items)
 
     def score(b: pd.DataFrame) -> torch.Tensor:
         H = np.full((len(b), L), -1, np.int64)
@@ -133,7 +160,8 @@ def run(cfg: TwoTowerCfg, name: str | None = None) -> dict:
     items = pd.read_parquet(d / "items.parquet")
     ev = pd.read_parquet(d / "eval.parquet")
     genome = load_genome(dcfg, items).to(DEV) if cfg.use_genome else None
-    model = TwoTower(len(items), cfg, genome, torch.tensor(items.has_genome.values)).to(DEV)
+    llm = torch.tensor(np.load(d / f"llm_{cfg.llm_variant}.npy"), device=DEV) if cfg.item_features == "llm" else None
+    model = TwoTower(len(items), cfg, genome, torch.tensor(items.has_genome.values), llm).to(DEV)
     data = Batches(d / "train.npz", cfg.history_len, DEV)
     counts = torch.tensor(items.n_train_pos.values, dtype=torch.float32, device=DEV)
     log_count = torch.log(counts.clamp(min=1e-30))
@@ -198,6 +226,8 @@ def main() -> None:
         "shared_emb",
         "pooling",
         "recency_scale",
+        "item_features",
+        "llm_variant",
     ]:
         ap.add_argument(
             f"--{k.replace('_', '-')}",

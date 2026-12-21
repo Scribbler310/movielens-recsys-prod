@@ -340,3 +340,72 @@ A general debugging method this log keeps returning to:
 - **Verify:** new test `test_user_cohort_matches_split_training_data` checks that every "new" user has zero positives in that split's `train.npz` and every "warm" user at least 5. It failed on the old test set and passes now. Plain ALS's new slice is now n/a.
 - **Impact:** overall test metrics are unchanged. The warm/new slices changed; for example, ALS fold-in on new users went from 0.222 to 0.244. The Phase 1 figure "new users hold 90% of test positives" is correct for the raw split, but evaluated test users are 67% new (DATA.md note).
 - **Lesson:** a cohort, like any feature, has a time reference. Tie it to the cutoff of the model being evaluated, and test it against the data that model actually trained on.
+
+### T30. Mojibake in MovieLens tags ("AlmodÃ³var"), and why lowercasing hid most of it
+
+- **Symptom:** while preparing Phase 3 embedding text, a movie's top tags printed as `comedinha de velhinhos engra�ada`, twice, as two different tags.
+- **How found:** spot-checking the text that would be sent to the embedding model.
+- **Diagnosis:**
+  1. The `�` was the Windows console failing to render the character. The bytes needed checking directly.
+  2. Raw `tags.csv` is valid UTF-8 (0 invalid lines, 0 replacement characters), so our ingest read it correctly.
+  3. The bytes for "engraçada" were `engra\xc3\x83\xc2\xa7ada` (double-encoded) and `engra\xc3\x83\xc6\x92\xc3\x82\xc2\xa7ada` (triple-encoded). Upstream, the text had been UTF-8, misread as Windows-1252, and saved as UTF-8 again.
+- **Two traps found while fixing:**
+  - Reversing with Latin-1 repaired only some tags: characters like `ƒ` exist in Windows-1252 but not Latin-1, so the round trip must use `cp1252`.
+  - Repairing `tag_norm` fixed only 4 tags, because lowercasing had already turned `Ã§` into `ã§`, which no longer reverses. Repairing the raw `tag` before lowercasing fixed 286 distinct tags (544 tag applications).
+- **Root cause:** mojibake in the source data, made worse by lowercasing in our pipeline.
+- **Fix:**
+  - `src/data/text_fix.py::repair_mojibake` reverses the Windows-1252/UTF-8 round trip, at most 3 times. It applies only when the round trip is lossless, so correct text is never changed.
+  - `ingest_spark.py` applies it to the raw tag before computing `tag_norm`. `--only tags` rewrites just that table.
+  - Features were rebuilt at both cutoffs. Movie titles were checked too: 0 needed repair.
+- **Verify:** `tests/test_text_fix.py` checks double- and triple-encoded examples and that correct text (accents, CJK, empty, None) is unchanged. Movie 3's top tags now show the single repaired tag.
+- **Impact:** only `top_tags` changed. No Phase 2 model used tags, so Phase 2 results are unaffected.
+- **Lesson:** check the raw bytes before blaming a decoder, and repair text before normalizing it: lowercasing and trimming can destroy the evidence a repair needs.
+
+### T31. Ollama `/api/embed` returns 400 "connection refused" to its own runner on large batches
+
+- **Symptom:** `KeyError: 'embeddings'` in a quick script. The response was HTTP 400 with `{"error":"Post \"http://127.0.0.1:57498/tokenize\": dial tcp 127.0.0.1:57498: connectex: No connection could be made because the target machine actively refused it."}`. Later, the full embedding run died with the same error after 6 retries with backoff, on every variant.
+- **How found:** printed the status and body instead of indexing the JSON blindly. When the retries ran out, I read the Ollama server log.
+- **Diagnosis:**
+  1. **Not a crash.** The log shows the runner (`llama-server.exe`) started once and was still `listening on http://localhost:57498`, with no errors. `ollama ps` showed the model loaded.
+  2. **First hypothesis (wrong):** a localhost versus 127.0.0.1 mismatch. That would fail every request, but single-text requests always worked.
+  3. **Pattern:** the log showed the runner processing inputs one at a time, and Ollama tokenizes each input with its own HTTP call to the runner. A 256-text batch therefore opens about 256 connections at once.
+  4. **Hypothesis:** on Windows, connections beyond a listener's accept backlog are reset ("actively refused") rather than queued.
+  5. **Test:** 20 to 40 requests per batch size on real item texts:
+
+     | Batch size | Requests failed | Throughput |
+     |---|---|---|
+     | 256 | 11 of 20 | 76 texts/s (failures waste time) |
+     | 64 | 0 of 40 | 153 texts/s |
+     | 32 | 0 of 40 | 150 texts/s |
+     | 16 | 0 of 40 | 144 texts/s |
+
+- **Root cause:** request fan-out inside Ollama overflowing the runner's connection backlog. Large batches bring no speed gain anyway, because the runner embeds texts one at a time.
+- **Fix:** `src/llm/embeddings.py` sends batches of 32 (failure-free in the test, with margin below 64). `post_embed` keeps the retry with exponential backoff as a backstop. Retrying is safe because embeddings are deterministic: identical text gives bit-identical vectors alone or in any batch (max abs difference 0.0). Ollama's own configuration wasn't changed.
+- **Verify:** the full run completes with no `embed failed` errors, and the four `llm_*.npy` files exist with shape [62423, 1024].
+- **Lesson:** retries only help with random failures. A failure that depends on load needs smaller load. Measure the failure rate against the variable you suspect before choosing a fix, and don't record a root cause until a test supports it.
+
+### T32. Background job "failed" before it started: a lint error in the chain
+
+- **Symptom:** the background embedding job reported exit code 1 within seconds, with an empty log.
+- **How found:** the log file didn't exist, so the embedding command never ran. Re-running the first command in the chain (`ruff check`) showed `E501 Line too long` in the file I had just edited.
+- **Root cause:** I chained `ruff check && (embedding loop) > log`, so a lint failure stopped the job, and its output went to the task file rather than the log I read first.
+- **Fix:** formatted the file, then started the job again.
+- **Lesson:** when a background job fails instantly, look at the first command in the chain before suspecting the long-running part.
+
+### T33. H1a script: Spearman crashed on an object-dtype column, and the "resumable" cache saved only at the end
+
+- **Symptom:** after about 25 minutes of prompting, `scipy.stats.spearmanr` raised `AttributeError: 'float' object has no attribute 'shape'`. The background task still reported exit code 0, because the command was piped into `tail`.
+- **How found:** the expected report `reports/phase3/val/h1a.json` was missing, so I read the task output instead of trusting the exit code.
+- **Root causes:**
+  1. Scores were read from the cache with object dtype (Python integers, plus `None` for an invalid output). NumPy's averaging inside `spearmanr` fails on object arrays.
+  2. The prompt cache was written once, after all prompts. A crash during prompting would have lost everything, despite the docstring promising resumability.
+  3. The progress line labelled 724 duplicate masked prompts (movies sharing year and genres) as "cached", which was misleading.
+- **Fix:**
+  - Scores are converted with `pd.to_numeric(..., errors="coerce").astype(float)`, so `None` becomes NaN and invalid outputs are counted and excluded.
+  - The cache is saved after every 200 answers.
+  - The progress line reports `unique` prompts.
+  - The re-run used the cached answers (0 new requests) and produced the report.
+- **Lesson:**
+  - A pipe into `tail` hides the real exit code, so check for the expected output file.
+  - Convert model outputs to a numeric dtype at the boundary.
+  - "Resumable" has to mean saving during the run, not only at the end.

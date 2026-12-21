@@ -25,7 +25,7 @@ def write_synthetic(raw: Path, n_users: int = 300, n_movies: int = 200, seed: in
         w.writerow(["movieId", "title", "genres"])
         for m in range(1, n_movies + 1):
             g = "|".join(rng.sample(GENRES, rng.randint(1, 3))) if m % 37 else "(no genres listed)"
-            w.writerow([m, f'Movie, The {m} ({2000 + m % 20})', g])
+            w.writerow([m, f"Movie, The {m} ({2000 + m % 20})", g])
     with open(raw / "links.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["movieId", "imdbId", "tmdbId"])
@@ -49,8 +49,14 @@ def write_synthetic(raw: Path, n_users: int = 300, n_movies: int = 200, seed: in
         w = csv.writer(f)
         w.writerow(["userId", "movieId", "tag", "timestamp"])
         for _ in range(1500):
-            w.writerow([rng.randint(1, n_users), rng.randint(1, n_movies),
-                        rng.choice(["funny", "Dark", "twist ending", "classic", "slow"]), rng.randint(lo, hi)])
+            w.writerow(
+                [
+                    rng.randint(1, n_users),
+                    rng.randint(1, n_movies),
+                    rng.choice(["funny", "Dark", "twist ending", "classic", "slow"]),
+                    rng.randint(lo, hi),
+                ]
+            )
     with open(raw / "genome-tags.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["tagId", "tag"])

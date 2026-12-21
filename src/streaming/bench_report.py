@@ -22,7 +22,7 @@ def main() -> None:
     ap.add_argument("--skip", type=int, default=0, help="warm-up batches to ignore")
     args = ap.parse_args()
     L = [json.loads(x) for x in open("data/stream/metrics/history_batches.jsonl")]
-    L = [x for x in L if x["rows"] > 0][args.skip:]
+    L = [x for x in L if x["rows"] > 0][args.skip :]
     rows = np.array([x["rows"] for x in L])
     start = L[0]["wall"] - L[0]["write_seconds"]
     wall = L[-1]["wall"] - start

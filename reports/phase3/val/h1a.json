@@ -1,0 +1,36 @@
+{
+  "split": "val",
+  "model": "qwen3-4b-instruct-2507-Q8_0",
+  "temperature": 0.0,
+  "new": {
+    "items": 688,
+    "invalid_outputs": 0,
+    "spearman_named": 0.44637576778471605,
+    "spearman_masked": 0.1066171603885021,
+    "spearman_content_reference": -0.006003348920746181,
+    "score_named_mean": 4.6061046511627906,
+    "score_masked_mean": 4.382267441860465,
+    "distinct_masked_prompts": 320,
+    "diff_named_minus_masked": 0.33975860739621394,
+    "ci95": [
+      0.2467223929643596,
+      0.43031183418525426
+    ],
+    "leakage_supported": true
+  },
+  "sparse": {
+    "items": 775,
+    "invalid_outputs": 0,
+    "spearman_named": 0.13853487433722328,
+    "spearman_masked": 0.038136404487310135,
+    "spearman_content_reference": -0.05109006450774135,
+    "score_named_mean": 3.7561290322580647,
+    "score_masked_mean": 4.178064516129032,
+    "distinct_masked_prompts": 486,
+    "diff_named_minus_masked": 0.10039846984991314,
+    "ci95": [
+      0.0015954980928701336,
+      0.20022468278654101
+    ]
+  }
+}
