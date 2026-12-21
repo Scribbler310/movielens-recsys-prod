@@ -50,3 +50,28 @@ def load_data_cfg(path: str | Path = "configs/data.yaml", sample: bool = False) 
     if sample:
         cfg = cfg.model_copy(update={"out_dir": Path("data/sample"), "is_sample": True})
     return cfg
+
+
+class TwoTowerCfg(BaseModel):
+    split: str = Field(pattern="^(val|test)$")
+    loss: str = Field(pattern="^(none|standard_logq|corrected_logq)$")
+    temperature: float = Field(gt=0)
+    dim: int = Field(ge=8)
+    hidden: int = Field(ge=8)
+    batch_size: int = Field(ge=2)
+    epochs: int = Field(ge=1)
+    lr: float = Field(gt=0)
+    weight_decay: float = Field(ge=0)
+    history_len: int = Field(ge=1)
+    use_genome: bool
+    shared_emb: bool = False
+    pooling: str = Field(default="mean", pattern="^(mean|recency)$")
+    recency_scale: float = Field(default=10.0, gt=0)
+    seed: int
+    monitor_users: int = Field(ge=0)
+
+
+def load_two_tower_cfg(path: str | Path = "configs/train_two_tower.yaml", **overrides) -> TwoTowerCfg:
+    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    raw.update({k: v for k, v in overrides.items() if v is not None})
+    return TwoTowerCfg(**raw)

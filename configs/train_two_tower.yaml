@@ -1,0 +1,18 @@
+# Two-tower retrieval model (src/models/two_tower.py). Validated by Pydantic; any value can be overridden on the
+# command line, e.g. --loss corrected_logq --seed 1.
+split: val                 # val: train before t1, evaluate on val; test: train before t2, evaluate on test
+loss: none                 # none | standard_logq | corrected_logq
+temperature: 0.05          # towers output unit vectors, so logits are cosine / temperature
+dim: 128
+hidden: 256
+batch_size: 4096
+epochs: 4
+lr: 0.001
+weight_decay: 0.0
+history_len: 50
+use_genome: false          # add a projection of the 1,128-d tag genome to the item tower
+shared_emb: false          # user tower pools the item tower's embeddings (one space) instead of its own table
+pooling: mean              # mean | recency (exponential decay over history positions, newest first)
+recency_scale: 10.0        # decay scale in positions for pooling: recency
+seed: 0
+monitor_users: 3000        # val users scored after each epoch to watch for overfitting

@@ -143,3 +143,118 @@ A quick search found related work (memorization of MovieLens by LLMs, position b
 
   The latency includes the 2-second trigger interval (an event waits about 1 s on average for its batch to start). A shorter trigger or Spark's real-time mode would cut it, at some throughput cost.
 - **Not adopted:** Flink. It's a second engine to learn and run, while Spark Structured Streaming covers these needs with the same code style as the batch jobs.
+
+## Phase 2: baselines and two-tower
+
+### D2.1 Evaluation protocol: half-and-half per user (user decision, 2026-12-20)
+
+- **Eligible users:** those with at least 2 positives in the evaluation window.
+- **History and targets:** sort each user's window positives by (time, movieId). The first n // 2 are history and the rest are targets. The prediction time τ is the time of the last history positive.
+- **What the model sees:** the user's newest positives up to τ, at most 50, which can include training-window positives. Warm users therefore also get their older history.
+- **Candidates:** every movie that existed at τ (rated by anyone at or before τ), minus movies the user had already rated by τ.
+- **Dropped targets:** movies that didn't exist yet at τ are dropped and counted (T21): 1.8% of validation targets.
+- **Size:** validation has 17,209 users (12,516 new), test has 17,910 (14,174 new).
+- **Alternative rejected:** next-item prediction at every step. It's closer to live use but about 10 times more expensive to evaluate. The streaming path (D1.8) covers the live case.
+
+### D2.2 Metrics
+
+- **What's computed:** full-catalog Recall@10 and @50 (hits / min(K, |targets|)), NDCG@10, Coverage@10, Recall@10 on long-tail targets (outside the top 20% of rated movies by training ratings), and Recall@10 on new-item targets.
+- **Slices:** warm and new users.
+- **Confidence intervals:** percentile bootstrap over users. Multi-seed families are averaged per user before bootstrapping.
+- **Model comparisons:** paired per-user differences with bootstrap CIs (`src/models/report.py`).
+
+### D2.3 ALS with fold-in
+
+- **Setup:** Spark MLlib implicit ALS on training positives.
+- **Plain ALS** can only score users it saw in training, using factors frozen at the cutoff.
+- **Fold-in:** one least-squares step computes each user's factor from the same history the two-tower model sees, with item factors fixed. Regularization is scaled by the user's count, as in Spark's implicit update. This lets ALS serve new users and use recent activity, so it's the fair comparison. The plan expected "n/a" for new users; fold-in replaces that.
+- **Grid on validation** (fold-in Recall@10):
+
+  | Rank | α | Recall@10 |
+  |---|---|---|
+  | 64 | 20 | 0.185 |
+  | 64 | 5 | 0.195 |
+  | 64 | 60 | 0.169 |
+  | 128 | 20 | 0.196 |
+  | 128 | 60 (reg 0.1) | 0.179 |
+  | **128** | **5** | **0.203 (best)** |
+  | 128 | 10 | 0.201 |
+
+  Lower confidence weight α is better. Training takes 39 s at rank 64 and 132 s at rank 128.
+
+### D2.4 Two-tower loss implementation (corrected logQ, arXiv:2507.09331)
+
+- **Sources:** implemented from the paper (Appendix B) and checked against the authors' code (`github.com/NonameUntitled/logq`, `train_in_batch_logq_new.py`).
+- **Choices matching the authors:**
+  - **In-batch negatives:** the batch's unique positives, deduplicated.
+  - **Accidental hits:** negatives equal to the row's own positive are masked by item id.
+  - **Positive-dependent proposal:** Q′(d) = count(d) / (N − count(p)).
+  - **The positive** is not in the denominator.
+  - **Weight:** w = stopgrad(1 − P), with n counted after masking.
+- **Standard logQ:** the positive is uncorrected and in the denominator (the paper's Sec. 3.2 form, and the authors' "old" file).
+- **Deviation:** the towers output unit vectors, so logits are cosine divided by a temperature (0.05). The authors use raw dot products with no temperature.
+- **Not used:** the authors' academic runs mix uniform and in-batch negatives. The plan specifies in-batch only, so only in-batch negatives are used.
+- **Tests:** `tests/test_logq.py` checks all three losses against hand computation and checks the corrected loss against a direct transcription of the authors' code.
+
+### D2.5 Two-tower tuning on validation (standard logQ, seed 0)
+
+- **Baseline result:** temperature 0.05, dim 128, lr 1e-3, 4 epochs gives Recall@10 0.176.
+- **Sweep:** temperature 0.02 / 0.1 / 0.2 gave 0.176 / 0.174 / 0.157. Dim 256 gave 0.175, lr 3e-3 gave 0.172, and 8 epochs gave 0.178.
+- **Reading:** a plateau that hyperparameters can't move points to the architecture.
+- **Without logQ:** the model degrades every epoch (monitor Recall@10 went 0.107, 0.086, 0.079, 0.075). It learns to suppress popular movies (T25).
+
+### D2.6 Validation ablation and frozen test configuration
+
+- **Architecture:** shared item embeddings in the user tower scored 0.179, recency pooling 0.178, both 0.178 (single seed, within each other's CIs). I kept shared embeddings: top score and the simplest of the three.
+- **Ablation:** 3 seeds per two-tower variant. Full table in `reports/phase2/val/ablation.md`. Recall@10:
+
+  | Model | Recall@10 |
+  |---|---|
+  | popularity | 0.097 |
+  | recent popularity | 0.137 |
+  | ALS fold-in | **0.203** |
+  | two-tower, no logQ | 0.073 |
+  | two-tower, standard logQ | 0.179 |
+  | two-tower, corrected logQ | 0.177 |
+  | two-tower, standard logQ + genome | 0.183 |
+
+- **Two significance tests.**
+  - **Paired user bootstrap:** treats the trained models as fixed and asks only about user sampling.
+  - **Welch t-test on per-seed means:** includes training noise.
+  - **Where they disagree:** corrected minus standard is −0.0022, significant by the user bootstrap but p = 0.25 at seed level. Seed spreads (about ±0.002) are as large as the gap, so the two losses are **not distinguishable** here. That matches the paper, which reports its gains mainly with mixed (uniform plus in-batch) negatives.
+  - **Other comparisons:** the genome adds +0.004 (seed-level p = 0.044, 3 seeds: weak but consistent). No logQ versus standard is −0.106 (unambiguous).
+- **ALS fold-in versus the best two-tower:** +0.020 for ALS. ALS has zero long-tail recall, though (T28), and zero new-item recall, because new movies have no factors. The genome two-tower gets 0.012 and 0.026 on those.
+- **Frozen for test:** loss variants as above, shared embeddings, temperature 0.05, dim 128, hidden 256, lr 1e-3, 4 epochs, batch 4096. ALS rank 128, α 5, reg 0.05, 12 iterations. Test training data runs through t2 (train plus the validation window). Test is run once (`scripts/phase2_test_eval.sh`), with no changes after seeing the results.
+
+### D2.7 Test results (one run, configurations frozen from validation)
+
+All models were refit on data before t2 and scored on 17,910 test users. Full table: `reports/phase2/test/ablation.md`.
+
+| Model | Recall@10 | Warm | New | Tail R@10 | New-item R@10 |
+|---|---|---|---|---|---|
+| popularity | 0.100 | 0.046 | 0.127 | 0 | 0 |
+| recent popularity | 0.134 | 0.095 | 0.154 | 0.080 | 0.060 |
+| ALS (trained factors, 5,916 known users) | 0.091 | 0.091 | n/a | 0 | 0 |
+| **ALS fold-in** | **0.195** | 0.094 | 0.244 | 0 | 0 |
+| two-tower, no logQ (3 seeds) | 0.071 | 0.018 | 0.097 | 0.011 | 0 |
+| two-tower, standard logQ (3 seeds) | 0.172 | 0.083 | 0.216 | 0.002 | 0 |
+| two-tower, corrected logQ (3 seeds) | 0.171 | 0.082 | 0.215 | 0.002 | 0 |
+| two-tower, standard logQ + genome (3 seeds) | 0.179 | 0.088 | 0.223 | 0.002 | 0.0004 |
+
+**Paired comparisons (Recall@10):**
+
+| Comparison | Mean difference | Seed-level p |
+|---|---|---|
+| corrected minus standard | −0.0012 (user CI [−0.0019, −0.0003]) | 0.36 |
+| standard minus no logQ | +0.102 | < 0.001 |
+| genome minus standard | +0.006 (user CI [+0.005, +0.007]) | 0.13 |
+| ALS fold-in minus genome two-tower | +0.016 (CI [+0.014, +0.019]) | |
+
+**Conclusions.**
+1. **logQ correction is essential** for in-batch training: +0.10 Recall@10. Without it, the model learns to avoid popular movies.
+2. **Corrected logQ doesn't beat standard logQ** in this setup (in-batch negatives only, cosine logits with a temperature), on both validation and test. The paper's larger gains come with mixed negatives, which the plan didn't specify. A follow-up could test corrected logQ with mixed negatives.
+3. **ALS fold-in is the best retriever** on overall recall, ahead by 0.016 on test.
+4. **ALS fold-in never recommends long-tail or new movies** (T28). Fixing that is the job of Phase 3's content-based cold tower.
+5. **The genome gives a small, consistent gain** in overall recall (+0.004 on validation, +0.006 on test).
+
+**Open observation:** new-item recall for the genome model fell from 0.026 (validation) to 0.0004 (test), although 83% of new-item test targets have genome vectors. Not yet explained. It's carried into Phase 3, where cold-start retrieval is the focus.

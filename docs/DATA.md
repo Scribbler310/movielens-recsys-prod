@@ -44,6 +44,8 @@ Because of the no-redistribution clause, no MovieLens rows are committed, not ev
 | sparse items (< 20 train ratings) | 2.3% | 3.0% |
 | items with a tag genome vector | 98.3% | 97.1% |
 
+These cohorts are relative to the **train window (before t1)**, which describes the raw data. Evaluation uses cohorts relative to each split's own training data: test models are refit through t2, so a user who rated in the validation window counts as warm for test. Among evaluated test users (half-and-half protocol, D2.1), that gives 11,989 new (67%), 5,848 warm and 73 light. Validation is unaffected. See TROUBLESHOOTING T29.
+
 - New items with at least 5 positives in the window (H1's item set): 688 in val, 1,810 in test.
 - Split audit: 0 duplicate (user, item, timestamp) tuples and 0 repeated (user, item) pairs.
 - Tag genome: covers 13,816 of 62,423 movies (22% of the catalog), but those are the popular ones. It has no timestamps and was computed on 2019-11-21, after both cutoffs (DECISIONS D1.4).

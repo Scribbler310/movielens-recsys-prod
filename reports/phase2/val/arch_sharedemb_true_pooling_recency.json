@@ -1,0 +1,153 @@
+{
+  "model": "arch_sharedemb_true_pooling_recency",
+  "params": {
+    "split": "val",
+    "loss": "standard_logq",
+    "temperature": 0.05,
+    "dim": 128,
+    "hidden": 256,
+    "batch_size": 4096,
+    "epochs": 4,
+    "lr": 0.001,
+    "weight_decay": 0.0,
+    "history_len": 50,
+    "use_genome": false,
+    "shared_emb": true,
+    "pooling": "recency",
+    "recency_scale": 10.0,
+    "seed": 0,
+    "monitor_users": 3000,
+    "train_minutes": 1.3
+  },
+  "users": 17209,
+  "coverage@10": 0.0561,
+  "all": {
+    "users": 17209,
+    "recall@10": {
+      "mean": 0.1784,
+      "ci95": [
+        0.1757,
+        0.1812
+      ],
+      "n": 17209
+    },
+    "recall@50": {
+      "mean": 0.2577,
+      "ci95": [
+        0.2548,
+        0.2608
+      ],
+      "n": 17209
+    },
+    "ndcg@10": {
+      "mean": 0.1863,
+      "ci95": [
+        0.1833,
+        0.1893
+      ],
+      "n": 17209
+    },
+    "tail_recall@10": {
+      "mean": 0.0009,
+      "ci95": [
+        0.0006,
+        0.0012
+      ],
+      "n": 9993
+    },
+    "new_item_recall@10": {
+      "mean": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "n": 6604
+    }
+  },
+  "warm": {
+    "users": 4631,
+    "recall@10": {
+      "mean": 0.099,
+      "ci95": [
+        0.0945,
+        0.1037
+      ],
+      "n": 4631
+    },
+    "recall@50": {
+      "mean": 0.1954,
+      "ci95": [
+        0.1887,
+        0.2023
+      ],
+      "n": 4631
+    },
+    "ndcg@10": {
+      "mean": 0.0929,
+      "ci95": [
+        0.0884,
+        0.0977
+      ],
+      "n": 4631
+    },
+    "tail_recall@10": {
+      "mean": 0.0013,
+      "ci95": [
+        0.0007,
+        0.002
+      ],
+      "n": 3170
+    },
+    "new_item_recall@10": {
+      "mean": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "n": 2177
+    }
+  },
+  "new": {
+    "users": 12516,
+    "recall@10": {
+      "mean": 0.2077,
+      "ci95": [
+        0.2047,
+        0.2109
+      ],
+      "n": 12516
+    },
+    "recall@50": {
+      "mean": 0.2803,
+      "ci95": [
+        0.2769,
+        0.2836
+      ],
+      "n": 12516
+    },
+    "ndcg@10": {
+      "mean": 0.2207,
+      "ci95": [
+        0.2173,
+        0.2241
+      ],
+      "n": 12516
+    },
+    "tail_recall@10": {
+      "mean": 0.0007,
+      "ci95": [
+        0.0004,
+        0.0011
+      ],
+      "n": 6793
+    },
+    "new_item_recall@10": {
+      "mean": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "n": 4411
+    }
+  }
+}

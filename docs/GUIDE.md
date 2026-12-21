@@ -238,3 +238,91 @@ bash scripts/stream_benchmark.sh latency 2000 120
 - **Exactly once, writers and readers:** Spark's file sink records committed files in `_spark_metadata`. Files from a crashed batch stay on disk, but readers must skip them (TROUBLESHOOTING T15).
 
 **Errors hit in this step:** T10 to T20 in TROUBLESHOOTING.md. T16 (an intermittent `StackOverflowError`) is still open, with full diagnostics in place for its next occurrence.
+
+## Phase 2: baselines and two-tower retrieval
+
+Goal: honest baselines, then a two-tower retriever trained with three in-batch losses (none, standard logQ, corrected logQ), all scored with one evaluation protocol. Reasoning behind each choice: DECISIONS D2.1 to D2.5.
+
+### 2.1 Build the evaluation sets (`src/models/data.py`)
+
+```bash
+.venv/Scripts/python -m src.models.data --split val     # cutoff t1, window t1..t2
+.venv/Scripts/python -m src.models.data --split test    # cutoff t2, window t2..end
+```
+
+**What it does.** For each split it writes `data/<full|sample>/processed/model/<split>/`:
+- `items.parquet`: the catalog with training counts, cohorts and the first time anyone rated each movie.
+- `train.npz`: training positives as a user-indexed CSR array (pointer, items, timestamps), ready for the GPU.
+- `eval.parquet`: one row per evaluated user, with history, targets, seen items and the prediction time τ (half-and-half protocol, D2.1).
+- `stats.json`
+
+**Verify.**
+- `stats.json` reports 17,209 val users and 17,910 test users. Dropped targets are 1.8% for val and 2.3% for test.
+- `.venv/Scripts/python -m pytest -q tests/test_eval_protocol.py` gives 10 passed. The tests check that targets never appear in history or the seen set, every target existed at τ, and every target was rated at or after τ.
+
+### 2.2 Evaluation and tracking (`src/models/eval.py`, `src/models/tracking.py`)
+
+- **Scoring:** every model returns a score for every movie. Scores are cloned, then masked (movies seen, or not yet released at τ), and the top 50 kept.
+- **Metrics** (D2.2) are computed per user and bootstrapped.
+- **Outputs:** every run logs parameters and metrics to MLflow (`data/mlflow/mlflow.db`) and writes `reports/phase2/<split>/<name>.json` (summary) plus `data/results/<split>/<name>.parquet` (per-user metrics, not committed).
+
+To inspect: `MLFLOW_DISABLE_AGENT_HINT=1 .venv/Scripts/mlflow ui --backend-store-uri sqlite:///data/mlflow/mlflow.db`, then open http://127.0.0.1:5000.
+
+### 2.3 Baselines
+
+```bash
+.venv/Scripts/python -m src.models.popularity --split val                        # popularity + recent_popularity
+docker compose run --rm spark python -m src.models.als_baseline --split val --rank 128 --alpha 5
+.venv/Scripts/python -m src.models.als_eval --split val --tag r128_a5_l0.05      # als + als_foldin
+```
+
+- **Recent popularity** counts positives in the 30 days before each user's τ, so it never sees the future.
+- **ALS fold-in** solves each user's factor from the same history the two-tower model sees (D2.3). It's the strongest baseline.
+
+### 2.4 Losses (`src/models/losses.py`) and their tests
+
+`inbatch_loss(..., loss_type)` implements none, standard logQ and corrected logQ (D2.4).
+
+**Verify:** `.venv/Scripts/python -m pytest -q tests/test_logq.py` gives 5 passed. The tests compare each loss to a hand computation on a 3-row batch, and compare the corrected loss to a line-by-line transcription of the authors' reference code on a random batch.
+
+### 2.5 Two-tower model (`src/models/two_tower.py`, `configs/train_two_tower.yaml`)
+
+- **User tower:** pools the embeddings of the last 50 positives, then applies an MLP.
+- **Item tower:** item embedding, then an MLP, plus the genome vector when `--use-genome true`.
+- **Shared embeddings:** with `--shared-emb true`, the user tower pools the item tower's own embeddings, which tested slightly best.
+- **Training examples:** every training positive that has at least one earlier positive. Its history is the positives before it.
+
+```bash
+.venv/Scripts/python -m src.models.two_tower --loss standard_logq --shared-emb true --seed 0 --name tt_standard_logq_s0
+```
+
+Each epoch takes about 25 s on the RX 9070 XT. The log prints a monitor Recall@10 on 3,000 val users after every epoch.
+
+### 2.6 Ablation table (`src/models/report.py`)
+
+```bash
+.venv/Scripts/python -m src.models.report --split val \
+  --rows popularity=popularity recent=recent_popularity als=als als_foldin=als_foldin \
+         tt_none=tt_none tt_std=tt_standard_logq tt_corr=tt_corrected_logq tt_genome=tt_genome \
+  --compare tt_corr:tt_std tt_std:tt_none als_foldin:tt_std
+```
+
+It writes `reports/phase2/val/ablation.md`. Seeds are averaged per user before bootstrapping. Paired comparisons use per-user differences, which is far more sensitive than comparing two overlapping confidence intervals.
+
+**Errors hit in Phase 2:** T21 to T26 in TROUBLESHOOTING.md.
+
+### 2.7 Final test evaluation (run once)
+
+```bash
+bash scripts/phase2_test_eval.sh           # refits every model on data before t2, configs frozen (D2.6)
+.venv/Scripts/python -m src.models.report --split test --rows ...   # same arguments as 2.6
+```
+
+It takes about 45 minutes. Results are in `reports/phase2/test/ablation.md` and DECISIONS D2.7.
+
+**Verify.**
+- `.venv/Scripts/python -m pytest -q` gives 23 passed and 1 skipped. That includes the cohort test from T29, which checks that test "new" users really have no training positives.
+- In the test table, plain ALS shows n/a for new users.
+- MLflow lists every run under the experiment for its split.
+
+**Phase 2 errors:** T21 to T29. T28 (ALS long-tail recall of exactly zero) turned out to be a real effect, not a bug. T29 fixed the test cohort labels.

@@ -196,7 +196,7 @@ A general debugging method this log keeps returning to:
 - **Verify:** parity on the crash test reports 4,971,786 rows, 0 duplicates, and 662 uncommitted files ignored. The unit test `test_committed_files_skips_uncommitted_batches` covers the orphan file, the compact file and `.crc` files.
 - **Lesson:** "exactly once" is a contract between a writer *and* its readers. Any tool that reads a streaming sink's output must honor the sink's commit protocol, or it sees partial and duplicate data.
 
-### T16. Trending query died with `java.lang.StackOverflowError` after a restart — OPEN, intermittent
+### T16. Trending query died with `java.lang.StackOverflowError` after a restart (OPEN, intermittent)
 
 - **Symptom:** in the first crash-and-restart run, the trending query's thread died with `StackOverflowError`. It stopped at window end 2019-03-19, while the data runs to 2019-11-21.
 - **How found:** `docker logs stream-job2`. Also, the final batch ids differed between queries (raw 25, history 26, trending 20).
@@ -247,8 +247,96 @@ A general debugging method this log keeps returning to:
 - **Verify:** `docker inspect ... --format '{{range .Config.Env}}{{println .}}{{end}}' | grep ADVERTISED` shows `EXTERNAL://127.0.0.1:9092`, and producing 1,000 events logs 0 errors.
 - **Lesson:** editing `compose.yaml` changes nothing until the service is recreated. Check the running container's config, not the file.
 
-### T20. The raw sink writes many small files — noted, not yet fixed
+### T20. The raw sink writes many small files (noted, not yet fixed)
 
 - **Observation:** after one full replay, `data/stream/events` holds 15,130 committed Parquet files. Each micro-batch writes one file per event date it touches, and a batch spans many dates when replaying years of history quickly.
 - **Impact:** slow listing and reads later. It doesn't affect correctness.
 - **Planned fix:** a periodic compaction job (rewrite each date partition into one file), or partition by event month for replays.
+
+---
+
+## Phase 2: baselines and two-tower
+
+### T21. Evaluation targets included movies that did not exist yet
+
+- **Symptom:** none at run time. It was a protocol flaw I caught while reviewing my evaluation-set builder.
+- **How found:** reasoning about a user whose window spans 18 months. Their later ratings include films released after their prediction time τ.
+- **Root cause:** targets were "every positive after τ", including movies nobody had rated by τ. No model can recommend a movie that doesn't exist yet, so these targets lower every model's recall by an unavoidable amount, and they dilute differences between models.
+- **Fix:** drop targets whose first rating (by anyone) is after τ, and report the count. On validation: 10,781 of 610,774 targets dropped (1.8%), and 31 users left with no target.
+- **Verify:** `test_targets_exist_at_tau` in `tests/test_eval_protocol.py`.
+- **Lesson:** for every evaluation target, ask whether a perfect model could have predicted it with the information available at prediction time. If not, it's noise in the metric.
+
+### T22. `TypeError: 'method' object is not iterable` in the evaluation-set tests
+
+- **Symptom:** two tests failed on `zip(ev.targets, ev.mask, ...)`.
+- **How found:** the first run of `tests/test_eval_protocol.py`.
+- **Root cause:** `DataFrame.mask` is a built-in pandas method. `ev.mask` returned that method, not my column called `mask`. Attribute access only reaches a column when no method has the same name.
+- **Fix:** rename the column to `seen`.
+- **Lesson:** don't name DataFrame columns after DataFrame methods (`mask`, `count`, `index`, `values`, `rank`, `shape`), or always use `df["col"]`.
+
+### T23. Every baseline scored Recall@10 = 0.0
+
+- **Symptom:** popularity and recent popularity both reported recall 0.0 and coverage near 0.
+- **How found:** the first popularity run. A popularity baseline scoring 0 on MovieLens is impossible, so it had to be a bug.
+- **Diagnosis:** the popularity scorer returned `pop.expand(B, n)`, a *view* that shares memory with the single vector `pop`. The evaluator then masked each user's seen items in place with `scores[...] = -inf`. Every user's mask was written into the same storage, which is `pop` itself, so after a few batches almost every item was `-inf`. Recent popularity broke too, because it adds `1e-6 * pop` to break ties.
+- **Fix:** the evaluator clones the scores before masking (`.clone()`).
+- **Verify:** popularity reports 0.097 and recent popularity 0.137. The regression test `test_masking_does_not_modify_the_models_scores` checks that `pop` is unchanged after evaluation.
+- **Lesson:** in PyTorch and NumPy, `expand`, slicing and `view` return views. Writing to a tensor you didn't create is risky: copy first, or write a test that checks the input is unchanged.
+
+### T24. NDCG crashed when fewer than 10 items were ranked
+
+- **Symptom:** `ValueError: operands could not be broadcast together with shapes (2,) (10,)`.
+- **How found:** a unit test that ranks only 2 items.
+- **Root cause:** the discount vector had length 10, but the hit vector was shorter.
+- **Fix:** slice the discounts to the hit vector's length.
+- **Lesson:** test metric code on edge cases (short lists, a single target, no hits), not just the typical case.
+
+### T25. Investigated: was the two-tower model's high coverage caused by cold items tying?
+
+- **Symptom:** after one epoch, the two-tower model had Coverage@10 of 0.19 (about 11,000 distinct movies across users' top 10s) but low recall.
+- **Hypothesis:** every movie with no training positives gets the same zeroed embedding at evaluation. If that shared vector scores well for a user, thousands of identical cold movies tie and flood their top 10.
+- **How tested:** loaded the checkpoint, ranked 2,000 users, and measured the share of top-10 slots held by zero-train movies.
+- **Result:** 0.0%. The hypothesis was rejected.
+- **Real cause:** in-batch softmax without logQ correction. Popular movies appear as negatives far more often, so the model learns to push them down. Recall falls and coverage rises. The no-correction model got *worse* every epoch on the monitor subset (0.107, 0.086, 0.079, 0.075), while both logQ variants reached about 0.175.
+- **Lesson:** test a plausible hypothesis directly before "fixing" it. Here a 20-line check prevented an unnecessary change.
+
+### T26. Leftover dead code in the training loop
+
+- **Symptom:** none. It was found in review: `evaluate(...) if False else evaluate(...)`, a leftover from editing.
+- **Fix:** removed.
+- **Lesson:** reread a new file once before running it. Dead branches hide intent and confuse readers.
+
+### T27. Progress script read a metric key that doesn't exist (`KeyError: 'recall@10'`)
+
+- **Symptom:** the ablation loop's progress line printed a `KeyError: 'recall@10'` traceback after the first run. The same error had come up minutes earlier in a one-off check of the ALS reports.
+- **How found:** the background monitor reported the traceback. The training log for that run was clean and its report file existed, so training itself had worked.
+- **Diagnosis:** printed the first 600 bytes of a report JSON. Metrics are nested by user slice (`all`, `warm`, `new`), so the path is `d["all"]["recall@10"]["mean"]`. The top level holds only `model`, `params`, `users` and `coverage@10`.
+- **Root cause:** I wrote a quick one-liner from memory of the report format instead of checking it. I made the mistake twice because I didn't check the file after the first failure.
+- **Fix:** the monitor reads `d["all"]["recall@10"]["mean"]`. The training runs were unaffected and kept going.
+- **Lesson:** when a helper script breaks, check whether the real job is affected before stopping anything. After a `KeyError` on a file you wrote yourself, print the file once rather than guessing again.
+
+### T28. ALS fold-in scored exactly 0.0000 on long-tail recall (suspected bug, verified as a real effect)
+
+- **Symptom:** in the validation ablation table, ALS fold-in had Tail Recall@10 = 0.0000, while the two-tower model had 0.0008, recent popularity 0.042 and the genome two-tower 0.012.
+- **How found:** reading the table. A metric that's exactly zero for a strong model looks like a bug (wrong index space, items with no factors, a mask error).
+- **How checked:**
+  1. Per-user results: 9,993 users have tail targets. ALS fold-in hits none of them, while the two-tower model hits 43 and recent popularity 1,290. The metric itself works.
+  2. Factors exist: 17,935 tail movies have ALS factors, so the zero isn't caused by missing rows.
+  3. Factor norms: tail movies average 0.057 and head movies 0.677. Implicit ALS regularization shrinks movies with few positives toward zero.
+  4. Re-ranked 2,000 users without masking: 0.00% of top-10 slots are tail movies.
+- **Conclusion:** not a bug. ALS fold-in can't put a tail movie in the top 10 because tail factors are too small to compete. Overall recall rewards popular movies, which hides this.
+- **Lesson:** check suspicious numbers from the bottom up (metric, inputs, model internals) before deciding whether they're bugs. Sometimes the finding is the result: here it's the clearest argument for reporting tail metrics alongside overall recall.
+
+### T29. Test-split user cohorts were relative to t1, not to the test models' training data
+
+- **Symptom:** in the test table, plain ALS (trained factors, which can only score users seen in training) reported a Recall@10 for the **new** user slice (0.1075). A "new" user should have no trained factor.
+- **How found:** reading the test ablation table row by row. A value that should be impossible (n/a) wasn't n/a.
+- **Diagnosis:** traced `user_cohort` back. `src/models/data.py` copied it from the Phase 1 split (`src/data/splits.py`), which defines cohorts from the train window before t1. For validation that's correct. For test, the models are refit on everything before t2, so users who first rated in the validation window are known to the test models but were still labelled "new".
+- **Root cause:** a label defined once, for the raw data split, was reused for an evaluation whose training data is different. Nothing checked the label against the data the model actually trained on.
+- **Fix:**
+  - `data.py` now computes the cohort from the split's own pre-cutoff data. Warm means at least 5 positives, light means some ratings, new means none.
+  - Both evaluation sets were rebuilt. Validation is identical (0 users changed). On test, history, targets and τ are identical and only labels changed: 2,198 users, 2,148 of them "new" to "warm".
+  - `src/models/relabel.py` re-attached the corrected cohorts to the saved per-user results and recomputed slice summaries. No model was retrained, because cohorts don't affect rankings.
+- **Verify:** new test `test_user_cohort_matches_split_training_data` checks that every "new" user has zero positives in that split's `train.npz` and every "warm" user at least 5. It failed on the old test set and passes now. Plain ALS's new slice is now n/a.
+- **Impact:** overall test metrics are unchanged. The warm/new slices changed; for example, ALS fold-in on new users went from 0.222 to 0.244. The Phase 1 figure "new users hold 90% of test positives" is correct for the raw split, but evaluated test users are 67% new (DATA.md note).
+- **Lesson:** a cohort, like any feature, has a time reference. Tie it to the cutoff of the model being evaluated, and test it against the data that model actually trained on.
