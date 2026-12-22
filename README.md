@@ -114,3 +114,7 @@ curl -s "localhost:8010/recommend/3?k=10"
 ```
 
 Details: [docs/GUIDE.md](docs/GUIDE.md) Phase 5 and [docs/DECISIONS.md](docs/DECISIONS.md) D5.1 to D5.3.
+
+## License
+
+The code is MIT licensed ([LICENSE](LICENSE)). The MovieLens data is not part of this repository and stays under the GroupLens terms of use.
