@@ -1,0 +1,41 @@
+[
+  {
+    "concurrency": 1,
+    "requests": 2000,
+    "errors": 0,
+    "rps": 220.2,
+    "p50_ms": 4.5,
+    "p95_ms": 5.0,
+    "p99_ms": 5.5,
+    "strategies": {
+      "als+trending": 1971,
+      "als": 29
+    }
+  },
+  {
+    "concurrency": 8,
+    "requests": 2000,
+    "errors": 0,
+    "rps": 607.3,
+    "p50_ms": 10.2,
+    "p95_ms": 28.1,
+    "p99_ms": 43.7,
+    "strategies": {
+      "als+trending": 1967,
+      "als": 33
+    }
+  },
+  {
+    "concurrency": 32,
+    "requests": 2000,
+    "errors": 0,
+    "rps": 331.0,
+    "p50_ms": 68.2,
+    "p95_ms": 271.0,
+    "p99_ms": 405.6,
+    "strategies": {
+      "als": 38,
+      "als+trending": 1962
+    }
+  }
+]

@@ -469,3 +469,94 @@ bash scripts/llm_server.sh stop
 - Parsing under both rules (rank sorting, fallbacks, tail repair, rank repair), NDCG by hand, the H2 score formula, the four conditions and the Holm correction.
 
 **Errors hit in Phase 4:** T34 to T37 in TROUBLESHOOTING.md.
+
+## Phase 5: serving
+
+Goal: serve recommendations through an API that reads each user's recent activity from Redis, using the best retriever from Phase 2, with the model versioned in MLflow, packaged in Docker and checked in CI. Design and reasoning: DECISIONS D5.1 to D5.3.
+
+### 5.0 What is served
+
+ALS with fold-in, the strongest retriever on the test set (Recall@10 0.195, D2.7), chosen by the user over the two-tower (0.172) on 2026-12-22. Fold-in computes a user's factor from their recent positives on every request, so it serves users with no training history too, which is most users (D1.6). One slot of the top 10 goes to the most trending cold movie from the streaming job's Redis window, because ALS never surfaces new or sparse movies and time-local popularity is what found them in Phase 3 (D3.7). With no usable history the API returns recent popularity. The LLM reranker stays behind a flag, off by default (D4.3).
+
+### 5.1 The reranker protocol as its own module (`src/rerank/protocol.py`)
+
+**What and why.** The API has to send the reranker exactly the prompt, schema and validation that Phase 4 evaluated. Those functions lived in `reranker.py` next to code that imports torch and pandas. They moved unchanged to `protocol.py`, which imports neither; `reranker.py` re-exports them, so the Phase 4 scripts and tests are untouched.
+
+**Verify.** `pytest tests/test_reranker_parse.py` passes, and `h2_deference.py` and `reranker_bias.py` still import. The first version referenced `np` in a type hint after the numpy import was left behind (T40).
+
+### 5.2 The model bundle, the MLflow registry, and a parity check (`src/serving/bundle.py`, `src/serving/parity.py`)
+
+**What and why.** The API reads a plain folder with numpy: ALS item factors (`item_factors.npy`, 62,423 x 128), the catalog (`catalog.json`: movieId, "Title (Year)", genres, train positives) and `meta.json` (alpha, reg, history length, cold threshold, popularity list). `build` writes it from the Phase 2 test-split ALS run (`r128_a5_l0.05`, trained on positives before t2 = 2018-01-01), logs it to MLflow as a pyfunc model `movielens-als` and sets the alias `production` on the new version. `export` downloads whatever version holds an alias, which is how the API gets its model.
+
+```bash
+python -m src.serving.bundle build --split test --tag r128_a5_l0.05    # data/serving/r128_a5_l0.05 (34 MB), version 1 -> production
+python -m src.serving.bundle export --alias production --out data/serving/current
+python -m src.serving.parity                                             # reports/phase5/parity_test.json
+```
+
+The bundle contains MovieLens titles and factors learned from MovieLens ratings, so it stays under `data/` (gitignored) and is mounted into the container, never built into the image.
+
+**Parity check.** The API's numpy code, run on all 17,910 test users with the offline protocol's history and exclusions, gives **Recall@10 0.195, identical to the offline ALS fold-in result** (difference 0.0000). Model work per request: p50 3.7 ms, p95 6.0 ms.
+
+**Verify.** `mlflow.pyfunc.load_model("models:/movielens-als@production").predict(...)` returns 10 movieIds per history; a history of three Star Wars films returns Return of the Jedi, Episode I and similar.
+
+**Concepts.**
+
+- **Model registry and aliases:** a registered model has numbered versions; an alias (`production`) points at one. Promoting a new model means moving the alias, and the API side only ever asks for the alias.
+- **Parity test:** the served code is a reimplementation (numpy instead of torch), so it has to be shown to give the same answers as the code that was evaluated.
+
+### 5.3 The API (`src/serving/app.py`, `deploy/Dockerfile.api`, `compose.yaml`)
+
+**What and why.**
+
+- `GET /recommend/{user_id}?k=10&use_reranker=false`: history from Redis `u:{id}:pos` (newest first), trending from the latest `trend:{end}` window, both written by the streaming job (1.8).
+- `POST /recommend` with `{"history": [...], "k": 10}`: the same with the history in the request.
+- `/health` (model, registry version, Redis, reranker) and `/metrics` (requests by strategy, latency, reranker outcomes, Redis errors).
+- If Redis fails, the request still succeeds with popularity and `"degraded": true`.
+- With `use_reranker=true`, the top 20 ALS candidates go to llama-server with the Phase 4 protocol and a timeout (15 s); on a timeout, an error or an invalid answer the response keeps ALS order and the reason is in `notes`.
+
+The image installs only the `serve` dependency group (numpy, FastAPI, uvicorn, redis, httpx, prometheus-client): no torch, pandas or MLflow. It runs as a non-root user.
+
+```bash
+docker compose --profile serve build api
+docker compose --profile serve up -d redis api      # API on 127.0.0.1:8010
+python -m src.serving.seed_redis                    # test users' histories + a 24 h trending window (see below)
+curl -s localhost:8010/health
+curl -s "localhost:8010/recommend/3?k=10"
+bash scripts/llm_server.sh start qwen3_4b && curl -s "localhost:8010/recommend/3?use_reranker=true"; bash scripts/llm_server.sh stop
+```
+
+`seed_redis.py` writes the keys the streaming job would write, from the batch data: each test user's history and the positives of the 24 hours before t2. It saves a full Kafka replay when trying the API; the streaming job itself was tested in 1.8. Port 8000 was taken by another project's cluster on this machine, so the API is on 8010 (T38).
+
+**Result.**
+
+- User 3 (50 positives in Redis): 9 ALS movies (Ghost in the Shell, Inception, Snatch, ...) and the trending slot, Jumanji: Welcome to the Jungle (released December 2017).
+- An unknown user: recent popularity (Star Wars: The Last Jedi first).
+- Reranker on: about 7.2 s per request, `"reranker ok"`. With llama-server stopped: ALS order in 19 ms, `"reranker fallback_error: ConnectError"`, counted in `/metrics`.
+
+### 5.4 Latency under load (`src/serving/loadtest.py`)
+
+**What and why.** Closed-loop users at 1, 8 and 32 at a time, each sending `GET /recommend/{userId}` for random test users (history from Redis), 2,000 requests per level, reranker off.
+
+| Configuration | 1 user: req/s, p95 | 8 users: req/s, p95 | 32 users: req/s, p95 |
+|---|---|---|---|
+| 1 worker, default BLAS threads | 127, 17.1 ms | 103, 216 ms | 88, 690 ms |
+| 4 workers, `OPENBLAS_NUM_THREADS=1` (kept) | 214, 5.2 ms | **635, 26.6 ms** | 334, 260 ms |
+| 8 workers, `OPENBLAS_NUM_THREADS=1` | 220, 5.0 ms | 607, 28.1 ms | 331, 271 ms |
+
+0 errors at every level (`reports/phase5/load*.json`).
+
+- **Throughput fell as concurrency rose** with the defaults: every request's solve started one BLAS thread per core, on top of FastAPI's thread pool (T39). One BLAS thread per request and 4 processes fixed it: 6x the throughput at 8 users.
+- **8 workers changed nothing** and used the container's whole 1 GB, so 4 stays. The drop at 32 users is not the API (its CPU stayed low): the likely limit is the single-process load client on Windows or Docker Desktop's port forwarding. Not measured further.
+
+### 5.5 Tests and CI (`tests/test_serving.py`, `.github/workflows/ci.yml`)
+
+```bash
+.venv/Scripts/python -m pytest -q          # 52 passed, 1 skipped (Spark tests run in the container)
+.venv/Scripts/python -m ruff check . && .venv/Scripts/python -m ruff format --check .
+```
+
+- `test_serving.py` (11 tests, synthetic bundle): fold-in equals the implicit-ALS user update, history and unscorable items are never returned, the trending slot holds a cold movie in the last position, popularity fallbacks, Redis history and trending through the API, a Redis outage degrades instead of failing, request validation, the reranker is off by default and reorders when on, and timeout, HTTP error and invalid-answer fallbacks keep ALS order.
+- CI on every push: job `test` (uv from the lockfile with CPU torch, ruff, format check, pytest; on Linux 40 pass and 13 skip, the 12 real-data protocol checks and the Spark tests) and job `api` (builds the image, starts it with a synthetic bundle, checks health, both endpoints, the reranker flag without a server, and metrics). Both were run locally in a clean Linux container before the first push. The pre-existing `scripts/spark_smoke.py` was reformatted so the format check passes.
+
+**Errors hit in Phase 5:** T38 to T40 in TROUBLESHOOTING.md.

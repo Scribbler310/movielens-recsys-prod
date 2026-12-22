@@ -476,3 +476,26 @@ Mean NDCG@10 per condition, C1 / C2 / C3 / C4: 4B 0.233 / 0.243 / 0.247 / 0.214;
 1. The zero-shot LLM reranker doesn't improve this retriever, is strongly position-biased, and follows any scores it is shown. It stays optional and off by default (D4.3).
 2. If a reranker is used, don't show it retriever scores: they can only make it worse when the retriever is wrong, and they didn't measurably help when it was right.
 3. Any LLM reranker evaluation should shuffle candidates and report variance across shuffles; a single ordering can move NDCG@10 by about 0.05 per user (D4.4).
+
+## Phase 5: serving
+
+### D5.1 What the API serves (user's choice, 2026-12-22)
+
+- **Options put to the user:** ALS fold-in plus a trending slot; the two-tower plus a trending slot; both behind a flag.
+- **Chosen:** ALS fold-in plus one trending slot (recommended). ALS fold-in is the best test-set retriever (Recall@10 0.195 vs 0.172 for the two-tower, D2.7), and fold-in serves users without training history from their Redis history.
+- **Trending slot:** the last of the k positions goes to the most trending movie in the latest Redis window with at most 19 train positives (new or sparse, D3.3), not seen by the user and not already picked. ALS cannot score such movies; time-local popularity found them in Phase 3 (new-item Recall@10 0.071, D3.7). Fixed in the last position for simplicity; its position was not tuned.
+- **Fallbacks:** no usable history -> recent popularity (latest trending window), then all-time popularity. Redis down -> the same, marked degraded. Reranker failure -> ALS order (D4.3).
+- **Model versioning:** MLflow registry, model `movielens-als`, alias `production`; the API container gets the bundle by exporting the alias. The image never contains MovieLens-derived data (license).
+
+### D5.2 Results
+
+- **Parity:** served Recall@10 on all 17,910 test users = 0.195, identical to the offline result.
+- **Latency (reranker off, 4 workers):** p95 5.2 ms for one user at a time; 635 requests/s at p95 26.6 ms with 8 concurrent users. Default BLAS threading cut throughput as concurrency rose (T39).
+- **Reranker on:** about 7.2 s per request with llama-server on the GPU; falls back to ALS order in 19 ms when the server is down.
+
+### D5.3 Known limits
+
+- The served ALS model was trained on positives before 2018-01-01 (the test split), the newest model the protocol allows to be evaluated. A production version would retrain on all data on a schedule and move the alias only after the parity and offline checks pass; that loop is not automated.
+- The GET path was exercised with Redis filled from batch data (`seed_redis.py`) rather than a live Kafka replay running at the same time.
+- The trending slot's effect on online behaviour cannot be measured offline; its Phase 3 evidence is new-item Recall@10.
+- Latency above 8 concurrent users was limited by the test client or Docker Desktop's port forwarding, not established for the API itself.

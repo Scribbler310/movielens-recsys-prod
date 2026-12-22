@@ -1,0 +1,9 @@
+*
+!pyproject.toml
+!uv.lock
+!src/__init__.py
+!src/serving/*.py
+!src/streaming/__init__.py
+!src/streaming/keys.py
+!src/rerank/__init__.py
+!src/rerank/protocol.py

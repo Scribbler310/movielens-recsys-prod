@@ -1,0 +1,9 @@
+{
+  "split": "test",
+  "users": 17910,
+  "served_recall_at_10": 0.195,
+  "offline_recall_at_10": 0.195,
+  "difference": 0.0,
+  "model_ms_p50": 3.69,
+  "model_ms_p95": 5.99
+}

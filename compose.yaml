@@ -1,4 +1,4 @@
-# Data services. MLflow, API, Prometheus and Grafana are added in Phase 5.
+# Data services (Phase 1) and the recommendation API (Phase 5).
 # Ports bind to 127.0.0.1 only. Images pinned by digest (checked 2026-12-20).
 services:
   spark:
@@ -48,7 +48,7 @@ services:
   # Online feature store: user recent history and trending items, written by the streaming job.
   redis:
     image: redis:8.8.6-trixie@sha256:ef1f11f58200523aa62f1838b1e8021d13f3a451dfaafc18623e9ba21008bbf4
-    profiles: ["stream"]
+    profiles: ["stream", "serve"]
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "2gb", "--maxmemory-policy", "noeviction"]
     ports:
       - "127.0.0.1:6379:6379"
@@ -57,3 +57,28 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       retries: 10
+
+  # Recommendation API (Phase 5). The bundle comes from the MLflow registry:
+  #   python -m src.serving.bundle export --alias production --out data/serving/current
+  # The LLM reranker is off unless a request asks for it and llama-server runs on Windows (scripts/llm_server.sh).
+  api:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.api
+    image: recsys-api:dev
+    profiles: ["serve"]
+    ports:
+      - "127.0.0.1:8010:8000"   # 8000 is taken by llm-serving-bench's kind cluster on this machine
+    volumes:
+      - ./data/serving/current:/model:ro
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      RERANKER_URL: http://host.docker.internal:8091
+      RERANKER_TIMEOUT_S: "15"
+      # one BLAS thread per request: the default (one per core) oversubscribes the CPU under concurrency (GUIDE 5.3)
+      OPENBLAS_NUM_THREADS: "1"
+    command: ["uvicorn", "src.serving.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "${API_WORKERS:-4}"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    mem_limit: 1g

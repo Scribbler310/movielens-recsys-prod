@@ -14,6 +14,12 @@ spark = (
 )
 df = spark.range(100_000).withColumn("year", (F.col("id") % 5 + 2015).cast("int"))
 df.write.mode("overwrite").partitionBy("year").parquet("data/_smoke")
-print("spark", spark.version, "java", spark.sparkContext._jvm.System.getProperty("java.version"),
-      "rows", spark.read.parquet("data/_smoke").count())
+print(
+    "spark",
+    spark.version,
+    "java",
+    spark.sparkContext._jvm.System.getProperty("java.version"),
+    "rows",
+    spark.read.parquet("data/_smoke").count(),
+)
 spark.stop()

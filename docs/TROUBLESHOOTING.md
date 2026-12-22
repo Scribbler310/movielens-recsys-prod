@@ -465,3 +465,27 @@ A general debugging method this log keeps returning to:
 - **Fix:** `reranker_bias.py` now repeats the position statistics on outputs that needed no repair (`unrepaired_only` in the JSON, and a section in `reports/reranker_audit.md`).
 - **Verify:** on the 113 unrepaired outputs the effect holds: position 1 ranked first 18.6% (p = 1.9e-7), Spearman 0.79 between input position and mean output rank.
 - **Lesson:** after adding any repair or fallback, check every downstream statistic it could bias, and report the result without it.
+
+### T38. The API container could not start: `Bind for 127.0.0.1:8000 failed: port is already allocated`
+
+- **Symptom:** `docker compose --profile serve up -d redis api` started Redis but not the API.
+- **How found:** the compose error message.
+- **Root cause:** another project on this machine (llm-serving-bench) runs a kind cluster whose gateway is mapped to 127.0.0.1:8000.
+- **Fix:** the API is published on 127.0.0.1:8010 (`compose.yaml`; inside the container it still listens on 8000).
+- **Lesson:** check which host ports are in use (`docker ps --format '{{.Ports}}'`) before picking one for a new service.
+
+### T39. Throughput fell as concurrency rose: 127 requests/s with 1 user, 88 with 32
+
+- **Symptom:** the first load test (one uvicorn worker) gave p95 17 ms at 1 user, 216 ms at 8 and 690 ms at 32, with lower throughput at every step up.
+- **How found:** `src/serving/loadtest.py`; more users should never mean fewer requests per second on a CPU-bound service with idle cores.
+- **Root cause:** numpy's OpenBLAS (`numpy.show_config()` in the image: scipy-openblas, MAX_THREADS=64) starts one thread per core for each fold-in solve, and FastAPI runs synchronous endpoints in a thread pool. Many concurrent requests times one BLAS thread per core oversubscribe the CPU, and one Python process serializes the rest.
+- **Fix:** `OPENBLAS_NUM_THREADS=1` and `--workers 4` in `compose.yaml` (`API_WORKERS` to change it). 8 users: 635 requests/s at p95 26.6 ms. 8 workers gave the same numbers and filled the 1 GB memory limit, so 4 stays.
+- **Lesson:** in a service that handles many small requests in parallel, give each request one BLAS thread and scale with processes.
+
+### T40. `NameError: name 'np' is not defined` after moving the reranker protocol into its own module (my mistake)
+
+- **Symptom:** importing `src.rerank.h2_deference` failed right after the protocol functions moved to `src/rerank/protocol.py`.
+- **How found:** ruff (F821) and an import check of every Phase 4 script, run straight after the move.
+- **Root cause:** `make_prompt` kept the type hint `history: np.ndarray`, but the new module deliberately does not import numpy.
+- **Fix:** dropped the hint (the function only indexes the history). Phase 4 tests pass and all Phase 4 scripts import.
+- **Lesson:** after moving code between modules, run the linter and import every caller before anything else.

@@ -1,0 +1,5 @@
+[
+  {"concurrency": 1, "requests": 2000, "errors": 0, "rps": 127.0, "p50_ms": 5.8, "p95_ms": 17.1, "p99_ms": 34.3, "strategies": {"als+trending": 1971, "als": 29}},
+  {"concurrency": 8, "requests": 2000, "errors": 0, "rps": 102.8, "p50_ms": 55.6, "p95_ms": 215.5, "p99_ms": 299.2, "strategies": {"als+trending": 1967, "als": 33}},
+  {"concurrency": 32, "requests": 2000, "errors": 0, "rps": 87.6, "p50_ms": 337.5, "p95_ms": 689.5, "p99_ms": 808.0, "strategies": {"als+trending": 1962, "als": 38}}
+]

@@ -1,0 +1,20 @@
+# Recommendation API (src/serving). numpy only: no torch, pandas or MLflow in the image.
+# The model bundle is NOT in the image (MovieLens titles and factors may not be redistributed): mount it at /model.
+#   docker compose --profile serve up -d api
+FROM python:3.12.16-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy UV_NO_CACHE=1
+RUN pip install --no-cache-dir uv==0.14.0 && useradd --create-home --uid 10001 app
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --only-group serve --no-install-project
+ENV PATH=/opt/venv/bin:$PATH MODEL_DIR=/model
+# only the modules the API imports
+COPY src/__init__.py src/__init__.py
+COPY src/serving/ src/serving/
+COPY src/streaming/__init__.py src/streaming/keys.py src/streaming/
+COPY src/rerank/__init__.py src/rerank/protocol.py src/rerank/
+USER 10001
+EXPOSE 8000
+HEALTHCHECK --interval=10s --timeout=3s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')"
+CMD ["uvicorn", "src.serving.app:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -50,6 +50,17 @@ spark = [
     "pytest==9.2.0",
     "redis==8.2.1",
 ]
+# The recommendation API image (deploy/Dockerfile.api) installs this group alone: numpy serving, no torch,
+# pandas or MLflow. Same pins as the main dependencies.
+serve = [
+    "numpy==2.5.5",
+    "fastapi==0.168.3",
+    "uvicorn==0.58.0",
+    "pydantic==2.14.4",
+    "prometheus-client==0.27.0",
+    "httpx==0.29.0",
+    "redis==8.2.1",
+]
 
 [tool.uv]
 # AMD's index only for torch and its ROCm runtime packages
