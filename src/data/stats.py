@@ -1,5 +1,5 @@
 """Dataset statistics and split audit (SplitLight-style checks). Writes <out_dir>/reports/data_stats.json;
-the full run also copies a markdown table to reports/data_stats.md.
+the full run on the project's own config also writes the committed copy, reports/data_stats.json.
 
     python -m src.data.stats [--sample]
 """
@@ -13,11 +13,13 @@ from pyspark.sql import functions as F
 from src.config import load_data_cfg
 from src.data.spark import get_spark
 
+DEFAULT_CONFIG = "configs/data.yaml"
+
 
 def main(argv: list[str] | None = None) -> dict:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sample", action="store_true")
-    ap.add_argument("--config", default="configs/data.yaml")
+    ap.add_argument("--config", default=DEFAULT_CONFIG)
     args = ap.parse_args(argv)
     cfg = load_data_cfg(args.config, sample=args.sample)
     spark = get_spark("stats")
@@ -115,7 +117,8 @@ def main(argv: list[str] | None = None) -> dict:
     out = cfg.out_dir / "reports"
     out.mkdir(parents=True, exist_ok=True)
     (out / "data_stats.json").write_text(json.dumps(s, indent=2), encoding="utf-8")
-    if not cfg.is_sample:
+    # Any other config (the tests' synthetic data) must not overwrite the committed report (TROUBLESHOOTING T41).
+    if not cfg.is_sample and args.config == DEFAULT_CONFIG:
         Path("reports").mkdir(exist_ok=True)
         Path("reports/data_stats.json").write_text(json.dumps(s, indent=2), encoding="utf-8")
     print(json.dumps(s, indent=2))

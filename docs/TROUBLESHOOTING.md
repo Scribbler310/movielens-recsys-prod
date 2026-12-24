@@ -489,3 +489,13 @@ A general debugging method this log keeps returning to:
 - **Root cause:** `make_prompt` kept the type hint `history: np.ndarray`, but the new module deliberately does not import numpy.
 - **Fix:** dropped the hint (the function only indexes the history). Phase 4 tests pass and all Phase 4 scripts import.
 - **Lesson:** after moving code between modules, run the linter and import every caller before anything else.
+
+### T41. The committed dataset statistics were from the synthetic test data (my mistake)
+
+- **Symptom:** `reports/data_stats.json` listed 2,973 test ratings. The real test split has 2,511,395.
+- **How found:** comparing the file with `docs/DATA.md` while writing a report from the committed results (2026-12-24).
+- **Root cause:** the test fixture runs `src.data.stats` on synthetic data. `stats.py` wrote the committed copy for every run without `--sample`, so running the tests replaced the real file, and Phase 1 was committed in that state.
+- **Impact:** only this file. DATA.md had the real numbers, and no code reads the JSON.
+- **Fix:** only a run on `configs/data.yaml` writes the committed copy. The real file was restored from `data/full/reports/`.
+- **Verify:** `tests/test_stats_report.py` runs the synthetic pipeline and checks that the committed file still counts 25,000,095 ratings. It fails with the old condition.
+- **Lesson:** tests must not write to committed files. Check a results file against the write-up before committing it.

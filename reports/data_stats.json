@@ -4,134 +4,134 @@
   "positive_threshold": 4.0,
   "splits": {
     "test": {
-      "ratings": 2973,
-      "positives": 1099,
-      "users": 115,
-      "items": 200,
+      "ratings": 2511395,
+      "positives": 1245580,
+      "users": 18512,
+      "items": 49427,
       "first": "2018-01-01",
-      "last": "2019-11-20",
-      "days": 688,
-      "share": 0.3817
+      "last": "2019-11-21",
+      "days": 689,
+      "share": 0.1005
     },
     "val": {
-      "ratings": 1564,
-      "positives": 621,
-      "users": 101,
-      "items": 200,
+      "ratings": 2460391,
+      "positives": 1213387,
+      "users": 17791,
+      "items": 36924,
       "first": "2016-07-01",
       "last": "2017-12-31",
       "days": 548,
-      "share": 0.2008
+      "share": 0.0984
     },
     "train": {
-      "ratings": 3251,
-      "positives": 1232,
-      "users": 167,
-      "items": 150,
-      "first": "2012-01-06",
+      "ratings": 20028309,
+      "positives": 9993844,
+      "users": 138001,
+      "items": 34691,
+      "first": "1995-01-09",
       "last": "2016-06-30",
-      "days": 1637,
-      "share": 0.4174
+      "days": 7843,
+      "share": 0.8011
     }
   },
   "user_cohorts": {
     "val": {
       "new": {
-        "users": 60,
-        "items": 199,
-        "positives": 428,
-        "positive_share": 0.6892
-      },
-      "light": {
-        "users": 21,
-        "items": 144,
-        "positives": 100,
-        "positive_share": 0.161
+        "users": 12542,
+        "items": 29915,
+        "positives": 1048140,
+        "positive_share": 0.8638
       },
       "warm": {
-        "users": 20,
-        "items": 130,
-        "positives": 93,
-        "positive_share": 0.1498
+        "users": 5184,
+        "items": 28595,
+        "positives": 162035,
+        "positive_share": 0.1335
+      },
+      "light": {
+        "users": 65,
+        "items": 3863,
+        "positives": 3212,
+        "positive_share": 0.0026
       }
     },
     "test": {
       "new": {
-        "users": 111,
-        "items": 200,
-        "positives": 1093,
-        "positive_share": 0.9945
-      },
-      "light": {
-        "users": 3,
-        "items": 11,
-        "positives": 5,
-        "positive_share": 0.0045
+        "users": 14390,
+        "items": 40246,
+        "positives": 1120275,
+        "positive_share": 0.8994
       },
       "warm": {
-        "users": 1,
-        "items": 1,
-        "positives": 1,
-        "positive_share": 0.0009
+        "users": 4071,
+        "items": 37449,
+        "positives": 122749,
+        "positive_share": 0.0985
+      },
+      "light": {
+        "users": 51,
+        "items": 3096,
+        "positives": 2556,
+        "positive_share": 0.0021
       }
     }
   },
   "item_cohorts": {
     "val": {
       "sparse": {
-        "users": 92,
-        "items": 53,
-        "positives": 185,
-        "positive_share": 0.2979
+        "users": 8994,
+        "items": 13135,
+        "positives": 27398,
+        "positive_share": 0.0226
       },
       "new": {
-        "users": 71,
-        "items": 50,
-        "positives": 120,
-        "positive_share": 0.1932
+        "users": 10964,
+        "items": 10383,
+        "positives": 50528,
+        "positive_share": 0.0416
       },
       "established": {
-        "users": 100,
-        "items": 97,
-        "positives": 316,
-        "positive_share": 0.5089
+        "users": 17707,
+        "items": 13406,
+        "positives": 1135461,
+        "positive_share": 0.9358
       }
     },
     "test": {
       "sparse": {
-        "users": 110,
-        "items": 53,
-        "positives": 302,
-        "positive_share": 0.2748
+        "users": 11760,
+        "items": 14532,
+        "positives": 37002,
+        "positive_share": 0.0297
       },
       "new": {
-        "users": 111,
-        "items": 50,
-        "positives": 271,
-        "positive_share": 0.2466
+        "users": 16302,
+        "items": 21355,
+        "positives": 142200,
+        "positive_share": 0.1142
       },
       "established": {
-        "users": 112,
-        "items": 97,
-        "positives": 526,
-        "positive_share": 0.4786
+        "users": 18286,
+        "items": 13540,
+        "positives": 1066378,
+        "positive_share": 0.8561
       }
     }
   },
   "h1_eligible_new_items": {
-    "val": 5,
-    "test": 30
+    "val": 688,
+    "test": 1810
   },
   "genome": {
-    "catalog_items_with_genome": 60,
-    "catalog_items": 200,
+    "catalog_items_with_genome": 13816,
+    "catalog_items": 62423,
     "positive_share_with_genome": {
-      "val": 0.3478,
-      "test": 0.3048
+      "val": 0.9825,
+      "test": 0.9705
     }
   },
   "checks": {
-    "rows_total": 7788,
+    "rows_total": 25000095,
     "duplicate_user_item_ts": 0,
     "duplicate_user_item": 0
   }
